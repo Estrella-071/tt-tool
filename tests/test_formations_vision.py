@@ -2,6 +2,7 @@
 """Main-stage recognition against anonymous phone captures and all tier forms."""
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -156,6 +157,28 @@ class FormationVisionTests(unittest.TestCase):
         self.assertFalse(cards[0].equipped)
         cards = self.detector.detect(self.image('one')).roster
         self.assertEqual([c.family for c in cards if c.equipped], ['dewgrub'])
+
+    def test_optional_equipped_skip_keeps_selectable_cards_and_fresh_geometry(self):
+        image = self.image('prep')
+        full = self.detector.detect(image)
+        with patch.object(self.detector, '_recognise_card',
+                          wraps=self.detector._recognise_card) as recognise:
+            selectable = self.detector.detect(image, recognize_equipped=False)
+        self.assertEqual(recognise.call_count, sum(not card.equipped for card in full.roster))
+        self.assertEqual((selectable.state, selectable.stage, selectable.unit_count),
+                         (full.state, full.stage, full.unit_count))
+        self.assertEqual(selectable.targets, full.targets)
+        self.assertEqual(selectable.grid, full.grid)
+        self.assertEqual(len(selectable.roster), len(full.roster))
+        for original, current in zip(full.roster, selectable.roster):
+            with self.subTest(bounds=original.bounds):
+                self.assertEqual((current.bounds, current.center, current.equipped),
+                                 (original.bounds, original.center, original.equipped))
+                if current.equipped:
+                    self.assertEqual((current.family, current.form, current.confidence),
+                                     (None, None, 0.))
+                else:
+                    self.assertEqual(current, original)
 
     def test_element_filter_and_scrolled_cards_are_recognised(self):
         water = self.detector.detect(self.image('water')).roster

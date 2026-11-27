@@ -3,6 +3,7 @@
 import math
 import random
 import unittest
+import numpy as np
 
 from fisher.gestures import drag_path
 
@@ -33,14 +34,43 @@ class GesturePathTests(unittest.TestCase):
         first = drag_path((121, 1970), (757, 1609), (1200, 2670), rng=random.Random(7), **kwargs)
         second = drag_path((121, 1970), (757, 1609), (1200, 2670), rng=random.Random(7), **kwargs)
         other = drag_path((121, 1970), (757, 1609), (1200, 2670), rng=random.Random(8), **kwargs)
-        plain = drag_path((121, 1970), (757, 1609), (1200, 2670), humanize=False, roster=True)
         self.assertEqual(first, second)
         self.assertNotEqual(first, other)
         for actual, expected in ((first[0], (121, 1970)), (first[-1], (757, 1609))):
             self.assertTrue(all(abs(a-b) <= 1.8 for a, b in zip(actual, expected)))
-        deviations = [(a[0]-b[0], a[1]-b[1]) for a, b in zip(first, plain)]
-        self.assertLess(max(math.hypot(*point) for point in deviations), 8.)
-        self.assertLess(max(math.dist(a, b) for a, b in zip(deviations, deviations[1:])), 2.5)
+        # Compare routes at equal fractions of distance, not equal times: the
+        # humanized speed profile intentionally differs from deterministic mode.
+        routes = []
+        for path in (first, other):
+            array = np.asarray(path)
+            length = np.r_[0., np.linalg.norm(np.diff(array, axis=0), axis=1).cumsum()]
+            routes.append(np.column_stack([np.interp(np.linspace(0, length[-1], 101),
+                                                     length, array[:, axis]) for axis in (0, 1)]))
+        self.assertLess(float(np.linalg.norm(routes[0]-routes[1], axis=1).max()), 40.)
+
+    def test_learned_timing_moves_early_and_keeps_a_smooth_tail(self):
+        for seed in range(8):
+            points = drag_path((121, 1970), (757, 1609), (1200, 2670),
+                               roster=True, humanize=True, rng=random.Random(seed), duration_ms=600)
+            steps = np.linalg.norm(np.diff(np.asarray(points), axis=0), axis=1)
+            length = np.r_[0., steps.cumsum()]
+            peak_fraction = (int(np.argmax(steps))+.5)/(len(points)-1)
+            with self.subTest(seed=seed):
+                self.assertGreaterEqual(peak_fraction, .23)
+                self.assertLessEqual(peak_fraction, .34)
+                self.assertGreater(length[15]/length[-1], .77)
+                self.assertLess(length[15]/length[-1], .85)
+                self.assertGreater(min(steps[6:20]), 2.)
+                self.assertLess(steps[-1], max(steps)*.02)
+                # Early horizontal drift stays tiny until the card leaves the roster.
+                before_pickup = [point for point in points if point[1] >= 1800]
+                self.assertTrue(all(abs(point[0]-points[0][0]) < 2 for point in before_pickup))
+
+    def test_disabling_humanization_keeps_symmetric_timing(self):
+        points = drag_path((121, 1970), (757, 1609), (1200, 2670),
+                           roster=True, humanize=False, duration_ms=600)
+        steps = np.linalg.norm(np.diff(np.asarray(points), axis=0), axis=1)
+        self.assertAlmostEqual(float(steps[:15].sum()/steps.sum()), .5, delta=.01)
 
     def test_paths_never_leave_screen_even_at_corners(self):
         for start, end in (((0, 0), (719, 1599)), ((719, 1599), (0, 0))):

@@ -9,6 +9,18 @@ def _ease(value):
     return value**3 * (10 + value * (-15 + 6*value))
 
 
+def _human_progress(value, early_weight):
+    """Front-load travel while retaining smooth onset and a moving settling tail.
+
+    The 18 recorded placement drags covered a median 80.7% of their path by
+    half the contact duration. This bounded blend reaches about 79–82%, with
+    peak speed near 29–30%; it does not copy recorded holds or target changes.
+    """
+    remaining = 1-value
+    early = 1-remaining**6*(1+6*value+21*value**2)
+    return min(1., max(0., early_weight*early+(1-early_weight)*_ease(value)))
+
+
 def _curve_point(controls, progress):
     """Evaluate a short Bezier curve with de Casteljau interpolation."""
     points = tuple(controls)
@@ -25,7 +37,9 @@ def drag_path(start, end, screen_size, *, roster=False, humanize=True,
 
     ``screen_size`` is (width, height). Endpoint variation is at most 0.15% of
     screen width, capped at 2.5 px. Two slow sine components vary the curve;
-    independent per-frame noise is deliberately absent.
+    independent per-frame noise is deliberately absent. Humanized timing moves
+    most of the distance early and settles gently; deterministic timing retains
+    the symmetric smooth profile for callers that disable humanization.
     """
     width, height = screen_size
     values = (*start, *end, width, height)
@@ -49,15 +63,28 @@ def drag_path(start, end, screen_size, *, roster=False, humanize=True,
     drift = min(4., width*.0025) if humanize else 0.
     phase = rng.uniform(-math.pi, math.pi) if humanize else 0.
     second_phase = rng.uniform(-math.pi, math.pi) if humanize else 0.
+    early_weight = rng.uniform(.82, .90) if humanize else 0.
     intro = roster and destination[1] < origin[1]
     lift = (origin[0], min(origin[1]-max(96., height*.055), height*.665))
     if intro:
+        if humanize:
+            # Clearance changes slightly between drags but remains above the
+            # roster. This varies the planned route, rather than adding wiggles.
+            lift = (origin[0], min(origin[1]-max(96., height*.055),
+                                   height*.665+rng.uniform(-height*.004, height*.003)))
         # The first two curve controls share x, so the straight pickup joins
         # with both a vertical tangent and zero initial curvature.
         bend = min(65., max(20., (lift[1]-destination[1])*.25))
-        controls = (lift, (lift[0], lift[1]-bend), (lift[0], lift[1]-2*bend),
-                    (destination[0], destination[1]+2*bend),
-                    (destination[0], destination[1]+bend), destination)
+        first_bend = bend*rng.uniform(.82, 1.15) if humanize else bend
+        last_bend = bend*rng.uniform(.82, 1.15) if humanize else bend
+        gap = lift[1]-destination[1]
+        if humanize and gap > 0 and first_bend+last_bend > gap*.49:
+            scale = gap*.49/(first_bend+last_bend)
+            first_bend *= scale
+            last_bend *= scale
+        controls = (lift, (lift[0], lift[1]-first_bend), (lift[0], lift[1]-2*first_bend),
+                    (destination[0], destination[1]+2*last_bend),
+                    (destination[0], destination[1]+last_bend), destination)
         geometry = [(origin[0], origin[1]+(lift[1]-origin[1])*index/40)
                     for index in range(40)]
         geometry.extend(_curve_point(controls, index/240) for index in range(241))
@@ -75,7 +102,8 @@ def drag_path(start, end, screen_size, *, roster=False, humanize=True,
         progress = index/(count-1)
         # One acceleration/deceleration profile spans the whole gesture. Easing
         # the pickup and curve separately creates an artificial stop at their join.
-        distance = _ease(progress)*total_length
+        travel = _human_progress(progress, early_weight) if humanize else _ease(progress)
+        distance = travel*total_length
         right = min(len(geometry)-1, max(1, bisect_left(lengths, distance)))
         segment_length = lengths[right]-lengths[right-1]
         fraction = (distance-lengths[right-1])/segment_length if segment_length else 0.

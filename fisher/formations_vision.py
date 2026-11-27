@@ -307,7 +307,7 @@ class FormationDetector:
                 return True
         return False
 
-    def _roster(self, image):
+    def _roster(self, image, *, recognize_equipped=True):
         # Closed black card outlines survive both a light and a dim equipped face.
         height, width = image.shape[:2]
         top, bottom = round(height*.691), round(height*.866)
@@ -334,8 +334,11 @@ class FormationDetector:
         cards = []
         for x, y, w, h in bounds:
             crop = image[y:y+h, x:x+w]
-            family, form, confidence = self._recognise_card(crop)
             equipped = self._equipped(crop)
+            if equipped and not recognize_equipped:
+                family, form, confidence = None, None, 0.
+            else:
+                family, form, confidence = self._recognise_card(crop)
             cards.append(RosterCard(family, ((x+w*.5)/width, (y+h*.53)/height),
                                     confidence, equipped,
                                     (x/width, y/height, (x+w)/width, (y+h)/height), form))
@@ -404,55 +407,68 @@ class FormationDetector:
                 return True
         return False
 
-    def detect(self, image):
+    def detect(self, image, *, recognize_equipped=True):
+        """Recognise this frame, optionally skipping already deployed portraits.
+
+        Equipped flags, geometry and board checks remain fresh in the opt-out
+        mode. Only identities that cannot be dragged from the roster are omitted.
+        """
         if image is None or image.ndim != 3 or min(image.shape[:2]) < 100:
             raise ValueError('推關畫面尺寸無效')
         scaled = cv2.resize(image[:, :, :3], (360, 800), interpolation=cv2.INTER_AREA)
         larger = cv2.resize(image[:, :, :3], (720, 1600), interpolation=cv2.INTER_AREA)
-        matches = {name: self._anchor(scaled, name) for name in self.ANCHORS}
+        matches = {}
+
+        def match(name):
+            # Cache only within this frame. Required controls reject unrelated
+            # states before their larger artwork templates are searched.
+            if name not in matches:
+                matches[name] = self._anchor(scaled, name)
+            return matches[name]
+
         stage = self._stage(larger)
         state, confidence, targets = 'UNKNOWN', 0., {}
         continue_button = self._continue_button(scaled)
-        if (matches['progress_unlock'][1] is not None and matches['progress_star'][1] is not None
-                and matches['map_close'][1] is not None and self._progress_lane(scaled)):
+        if (match('progress_star')[1] is not None and match('map_close')[1] is not None
+                and self._progress_lane(scaled) and match('progress_unlock')[1] is not None):
             state = 'PROGRESS'
-            confidence = min(matches['progress_unlock'][0], matches['progress_star'][0],
-                             matches['map_close'][0])
-            targets = {'close': matches['map_close'][1]}
+            confidence = min(match('progress_unlock')[0], match('progress_star')[0],
+                             match('map_close')[0])
+            targets = {'close': match('map_close')[1]}
             stage = None
-        elif (matches['win_art'][1] is not None and matches['win_continue'][1] is not None
-                and continue_button is not None):
+        elif (continue_button is not None and match('win_continue')[1] is not None
+                and match('win_art')[1] is not None):
             state = 'WIN'
-            confidence = min(matches['win_art'][0], matches['win_continue'][0])
+            confidence = min(match('win_art')[0], match('win_continue')[0])
             targets = {'continue': continue_button}
-        elif matches['loss'][1] is not None:
-            state, confidence = 'LOSS', matches['loss'][0]
+        elif match('loss')[1] is not None:
+            state, confidence = 'LOSS', match('loss')[0]
             targets = {'retry': (.365, .895), 'close': (.5, .97)}
             stage = self._stage(larger, white_minimum=75)
-        elif matches['clear'][1] is not None and matches['prep_back'][1] is not None:
-            state, confidence = 'PREP', min(matches['clear'][0], matches['prep_back'][0])
-            targets = {'clear': matches['clear'][1], 'start': (.78, .953),
+        elif match('clear')[1] is not None and match('prep_back')[1] is not None:
+            state, confidence = 'PREP', min(match('clear')[0], match('prep_back')[0])
+            targets = {'clear': match('clear')[1], 'start': (.78, .953),
                        'auto_toggle': (.926, .623), 'all': (.083, .895),
                        'water': (.22, .895), 'fire': (.33, .895),
                        'grass': (.44, .895), 'rock': (.55, .895),
                        'lightning': (.665, .895)}
-        elif matches['map_close'][1] is not None and matches['map_reward'][1] is not None:
+        elif match('map_close')[1] is not None and match('map_reward')[1] is not None:
             button = self._map_button(scaled)
             state = 'MAP' if button is not None else 'TRANSITION'
-            confidence = min(matches['map_close'][0], matches['map_reward'][0])
+            confidence = min(match('map_close')[0], match('map_reward')[0])
             targets = {'map_start': button} if button is not None else {}
             stage = None
-        elif matches['home_battle'][1] is not None:
-            state, confidence = 'HOME', matches['home_battle'][0]
-            targets = {'home_battle': matches['home_battle'][1]}
+        elif match('home_battle')[1] is not None:
+            state, confidence = 'HOME', match('home_battle')[0]
+            targets = {'home_battle': match('home_battle')[1]}
             stage = None
-        elif matches['begin_banner'][1] is not None:
-            state, confidence = 'TRANSITION', matches['begin_banner'][0]
-        elif matches['auto_battle'][1] is not None or matches['battle_speed'][1] is not None:
+        elif match('begin_banner')[1] is not None:
+            state, confidence = 'TRANSITION', match('begin_banner')[0]
+        elif match('auto_battle')[1] is not None or match('battle_speed')[1] is not None:
             state = 'BATTLE'
-            confidence = max(matches['auto_battle'][0], matches['battle_speed'][0])
+            confidence = max(match('auto_battle')[0], match('battle_speed')[0])
         auto_battle = None
-        auto_locked = state == 'PREP' and matches['auto_lock'][1] is not None
+        auto_locked = state == 'PREP' and match('auto_lock')[1] is not None
         if state == 'PREP' and not auto_locked:
             region = scaled[486:510, 317:332]
             scores = {value: float(cv2.matchTemplate(region, template,
@@ -463,7 +479,8 @@ class FormationDetector:
                 auto_battle = top
         grid = tuple(tuple((x, y) for x in self.GRID_X) for y in self.GRID_Y)
         return FormationObservation(state, stage,
-                                    self._roster(larger) if state == 'PREP' else (),
+                                    self._roster(larger, recognize_equipped=recognize_equipped)
+                                    if state == 'PREP' else (),
                                     targets, grid,
                                     self._count(larger) if state == 'PREP' else None,
                                     confidence, auto_battle, auto_locked)

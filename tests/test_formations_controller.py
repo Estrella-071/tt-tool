@@ -51,9 +51,10 @@ class ControllerTests(unittest.TestCase):
         action = self.stable(observation())
         self.assertEqual(action.name, "water")
         self.commit(action)
-        for _ in range(1 if self.controller.direct_drag else 2):
+        for _ in range(2):
             action = self.controller.observe(observation(cards=(card(),)), self.now)
-            self.assertEqual(action.name, "reset_scroll")
+            if action.name != "reset_scroll":
+                return action
             self.commit(action)
         return self.controller.observe(observation(cards=(card(),)), self.now)
 
@@ -124,8 +125,12 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(start.name, "start")
         self.assertEqual(self.controller.placed, {"fish": (4, 4)})
 
-    def test_direct_profile_resets_roster_once_then_places(self):
-        self.controller = FormationsController(Guide(), self.settings, direct_drag=True)
+    def test_direct_profile_resets_once_when_a_required_family_is_not_visible(self):
+        guide = Guide()
+        guide.catalog = ({"family": "fish", "element": "Water"},
+                         {"family": "eel", "element": "Water"})
+        guide.formation = SimpleNamespace(cells=((1, 2, "fish"), (4, 4, "eel")))
+        self.controller = FormationsController(guide, self.settings, direct_drag=True)
         element = self.stable(observation())
         self.commit(element)
         self.assertEqual(self.controller.reset_swipes, 1)
@@ -135,6 +140,36 @@ class ControllerTests(unittest.TestCase):
         place = self.controller.observe(observation(cards=(card(),)), self.now)
         self.assertEqual(place.name, "place")
         self.assertEqual(self.controller.reset_swipes, 0)
+
+    def test_direct_profile_skips_reset_when_all_required_cards_are_visible(self):
+        guide = Guide()
+        guide.catalog = ({"family": "fish", "element": "Water"},
+                         {"family": "eel", "element": "Water"})
+        guide.formation = SimpleNamespace(cells=((1, 2, "fish"), (4, 4, "eel")))
+        self.controller = FormationsController(guide, self.settings, direct_drag=True)
+        element = self.stable(observation())
+        self.commit(element)
+        cards = (card(), card("eel"))
+        place = self.controller.observe(observation(cards=cards), self.now)
+        self.assertEqual((place.name, place.family), ("place", "fish"))
+        self.assertEqual(self.controller.reset_swipes, 0)
+        self.commit(place)
+        self.assertIsNone(self.controller.observe(observation(count=1, cards=cards), self.now))
+        self.assertFalse(self.controller.placed)
+        next_place = self.controller.observe(
+            observation(count=1, cards=cards, placement=("fish", 1, 2)), self.now + .3)
+        self.assertEqual((next_place.name, next_place.family), ("place", "eel"))
+
+    def test_direct_profile_keeps_reset_for_untrusted_or_equipped_cards(self):
+        for cards in ((), (card(confidence=.69),), (card(equipped=True),),
+                      (card(family=None),)):
+            with self.subTest(cards=cards):
+                self.controller = FormationsController(Guide(), self.settings, direct_drag=True)
+                element = self.stable(observation())
+                self.commit(element)
+                action = self.controller.observe(observation(cards=cards), self.now)
+                self.assertEqual(action.name, "reset_scroll")
+                self.assertEqual(self.controller.reset_swipes, 1)
 
     def test_direct_profile_cooldowns_preserve_legacy_defaults(self):
         fast = FormationsController(Guide(), self.settings, direct_drag=True)

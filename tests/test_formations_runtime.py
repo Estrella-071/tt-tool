@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Main-stage input guards without controlling a device."""
 import time
+import random
 import unittest
 from unittest.mock import Mock, patch
 import numpy as np
@@ -89,6 +90,34 @@ class RuntimeTests(unittest.TestCase):
         self.runner.controller.invalidate.assert_called_once()
         self.runner.controller.commit.assert_not_called()
 
+    def test_human_drag_duration_scales_with_distance_and_stays_bounded(self):
+        self.runner.controller.direct_drag = True
+        self.runner.controller.next_action_at = 0.
+        self.runner.settings['humanize'] = True
+        durations = []
+        for destination in ((.15, .65), (.8, .36)):
+            self.runner.rng = random.Random(42)
+            action = FormationAction('place', (.1, .74), destination, 'fish', (1, 2))
+            self.assertTrue(self.runner._send_action(action, self.frame, (0, 0, 720, 1602)))
+            durations.append(self.runner.adb.gesture.call_args.args[1])
+        self.assertGreater(durations[1], durations[0])
+        self.assertTrue(all(440 <= value <= 600 for value in durations))
+        self.runner.adb.swipe.assert_not_called()
+
+    def test_frame_buffered_before_gesture_preparation_is_not_scanned(self):
+        self.runner.foreground_ready = lambda now: True
+        self.runner.capture = Mock()
+        self.runner.capture.width, self.runner.capture.height = 720, 1602
+        self.runner.capture.snapshot.return_value = (self.frame, None)
+        self.runner.capture.available.wait.side_effect = lambda _: self.runner.stop.set()
+        detector = Mock()
+        with patch('fisher.formations_runtime.FormationDetector', return_value=detector):
+            self.runner._run()
+        self.runner.adb.prepare_gestures.assert_called_once()
+        detector.detect.assert_not_called()
+        self.runner.adb.gesture.assert_not_called()
+        self.runner.adb.tap.assert_not_called()
+
     def _single_passive_frame(self, controller=None):
         self.runner.active.clear()
         self.runner.capture = Mock()
@@ -96,6 +125,7 @@ class RuntimeTests(unittest.TestCase):
         self.runner.capture.snapshot.return_value = (self.frame, None)
         detector = Mock()
         detector.detect.return_value = FormationObservation(state='PREP', stage=(26, 75))
+        self.preview_detector = detector
         emitted = []
 
         def emit(data):
@@ -113,6 +143,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_preview_never_deploys_or_sends_gestures(self):
         self._single_passive_frame()
+        self.assertFalse(self.preview_detector.detect.call_args.kwargs['recognize_equipped'])
         self.runner.adb.prepare_gestures.assert_not_called()
         self.runner.adb.gesture.assert_not_called()
         self.runner.adb.tap.assert_not_called()

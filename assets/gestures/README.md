@@ -31,3 +31,11 @@ fallback, to inject
 [MotionEvent](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/view/MotionEvent.java)
 events. Support for these shell APIs must be checked on the connected device;
 an input error stops the gesture instead of replaying it through another path.
+
+Humanized paths use aggregate timing from a local sample of 18 placement drags:
+they reach peak speed near 29–30% of the gesture and cover approximately 80% of
+the path by half-time, followed by gentle settling. Small variations in pickup
+clearance and bend geometry keep the route smooth while the initial vertical
+lift avoids scrolling the roster. Long observed holds and changes of target
+are not replayed. Disabling humanization retains deterministic geometry and
+the original symmetric speed profile.

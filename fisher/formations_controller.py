@@ -274,7 +274,15 @@ class FormationsController:
                 return self._pause("攻略的塔塔屬性尚未確認，已暫停")
             return self._tap(obs, element, "篩選攻略所需塔塔")
         if self.reset_swipes:
-            return FormationAction("reset_scroll", (.22, .74), (.88, .74), reason="將角色欄捲回開頭")
+            required_families = {family for _, _, family in remaining
+                                 if self.elements.get(family) == self.filter}
+            visible_families = {card.family for card in obs.roster
+                                if not card.equipped and card.confidence >= .70}
+            if self.direct_drag and required_families <= visible_families:
+                # Use the observed cards; do not assume a filter resets its scroll.
+                self.reset_swipes = 0
+            else:
+                return FormationAction("reset_scroll", (.22, .74), (.88, .74), reason="將角色欄捲回開頭")
         for row, column, family in remaining:
             if self.elements.get(family) != self.filter:
                 continue

@@ -2,6 +2,7 @@
 """ADB main-stage runner using the existing connection and foreground guards."""
 from collections import deque
 from types import SimpleNamespace
+import math
 import time
 
 import cv2
@@ -56,7 +57,15 @@ class FormationsRunner(PhoneRunner):
             if end is not None:
                 placing = action.name in ("place", "stage", "relocate")
                 if placing and self.controller.direct_drag:
-                    duration = self.rng.randint(520, 650) if self.settings["humanize"] else 580
+                    duration = 580
+                    if self.settings["humanize"]:
+                        # Scale by screen width so the same move has the same
+                        # timing at different capture/device resolutions. Keep
+                        # fast travel and a short finish, without replaying the
+                        # long initial/final holds in the recorded hand traces.
+                        distance = math.dist(start, end) / self.shape[1]
+                        duration = round(min(600, max(440, 430 + 100*distance
+                                                     + self.rng.uniform(-25, 25))))
                     path = drag_path(start, end, (self.shape[1], self.shape[0]),
                                      roster=action.name == "place",
                                      humanize=self.settings["humanize"], rng=self.rng,
@@ -174,12 +183,19 @@ class FormationsRunner(PhoneRunner):
                     reconnect_at = started + min(2 ** min(reconnects, 3), 8)
                     continue
                 if (frame is not None and frame.sequence != sequence and now - last_scan >= .15
-                        and now - frame.captured_at <= self.settings["max_frame_age"]):
+                        and now - frame.captured_at <= self.settings["max_frame_age"]
+                        and (not self.active.is_set()
+                             or frame.captured_at > self._input_completed_at + .20)):
                     sequence = frame.sequence
+                    scan_started = now
                     if tuple(frame.image.shape[:2]) != (self.capture.height, self.capture.width):
                         raise OSError("手機方向或解析度改變，請重新連線")
                     raw, box = crop_frame(frame.image, self.settings["crop"])
-                    obs = detector.detect(raw)
+                    # Equipped cards cannot be selected again. Their checkmarks
+                    # and dimming change the portrait after every placement;
+                    # recognize only selectable portraits, keeping live bounds
+                    # and equipped flags for every card.
+                    obs = detector.detect(raw, recognize_equipped=False)
                     pending = controller.pending
                     if (pending is not None and pending.name in ("place", "stage", "relocate")
                             and obs.state == "PREP"):
@@ -189,7 +205,9 @@ class FormationsRunner(PhoneRunner):
                         obs = SimpleNamespace(**values)
                     now = time.perf_counter()
                     last_frame = frame
-                    last_scan = now
+                    # Detection itself counts towards the scan interval. Waiting
+                    # another full interval after a slow scan adds idle time.
+                    last_scan = scan_started
                     reconnects = 0
                     times.append(frame.received_at)
                     active_message = "觀察測試中 · 不點擊" if self.observe_only else "自動推關中"
