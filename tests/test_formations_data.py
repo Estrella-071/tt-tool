@@ -28,6 +28,55 @@ class FormationGuideTests(unittest.TestCase):
         self.assertEqual(self.guide.stage_count, 5576)
         self.assertEqual(self.guide.stage_count, self.guide.metadata['stage_count'])
 
+    def test_complete_chapter_has_no_missing_guide_forecast(self):
+        coverage = self.guide.chapter_coverage(26, 61)
+        self.assertEqual((coverage['chapter'], coverage['stage']), (26, 61))
+        self.assertEqual(coverage['available_count'], 80)
+        self.assertEqual(coverage['missing_count'], 0)
+        self.assertEqual(coverage['missing_ranges'], [])
+        self.assertIsNone(coverage['next_missing_stage'])
+        self.assertIsNone(coverage['next_missing_range'])
+
+    def test_partial_chapter_preserves_gaps_and_clips_next_range(self):
+        coverage = self.guide.chapter_coverage(76, 28)
+        self.assertEqual(coverage['available_count'], 29)
+        self.assertEqual(coverage['missing_count'], 51)
+        self.assertEqual(coverage['missing_ranges'], [[5, 29], [40, 49], [60, 60], [66, 80]])
+        self.assertEqual(coverage['next_missing_stage'], 28)
+        self.assertEqual(coverage['next_missing_range'], [28, 29])
+        self.assertEqual(self.guide.chapter_coverage(76, 30)['next_missing_stage'], 40)
+
+    def test_missing_stages_before_current_do_not_create_a_future_gap(self):
+        coverage = self.guide.chapter_coverage(4, 80)
+        self.assertEqual(coverage['missing_ranges'], [[1, 79]])
+        self.assertEqual(coverage['available_count'], 1)
+        self.assertIsNone(coverage['next_missing_stage'])
+        self.assertIsNone(coverage['next_missing_range'])
+
+    def test_unrepresented_chapter_is_entirely_missing(self):
+        coverage = self.guide.chapter_coverage(77, 12)
+        self.assertEqual(coverage['available_count'], 0)
+        self.assertEqual(coverage['missing_ranges'], [[1, 80]])
+        self.assertEqual(coverage['next_missing_stage'], 12)
+        self.assertEqual(coverage['next_missing_range'], [12, 80])
+        future = self.guide.chapter_coverage(80, 1)
+        self.assertEqual(future['available_count'], 0)
+        self.assertEqual(future['missing_ranges'], [[1, 80]])
+
+    def test_coverage_summary_accounts_for_all_chapters_and_stages(self):
+        coverage = self.guide.coverage_summary()
+        self.assertEqual([item['chapter'] for item in coverage], list(range(1, 80)))
+        self.assertEqual(sum(item['available_count'] for item in coverage), self.guide.stage_count)
+        self.assertEqual(sum(item['missing_count'] for item in coverage), 744)
+        self.assertEqual(sum(item['total_stages'] for item in coverage), 79 * 80)
+        self.assertEqual(sum(item['available_count'] == 80 for item in coverage), 66)
+
+    def test_coverage_rejects_invalid_chapter_or_stage_values(self):
+        for chapter, stage in ((0, 1), (-1, 1), (True, 1), (1.5, 1), (1, 0),
+                               (1, 81), (1, False), (1, 2.5)):
+            with self.subTest(chapter=chapter, stage=stage), self.assertRaises(ValueError):
+                self.guide.chapter_coverage(chapter, stage)
+
     def test_all_existing_evolutions_map_to_one_family(self):
         for form in ('droppit', 'bubbit', 'tideon', 'haplysia', 'tideon:glitter'):
             self.assertEqual(self.guide.family_for(form), 'droppit')

@@ -25,9 +25,10 @@ class FormationsController:
         "PROGRESS": "推關解鎖獎勵",
     }
 
-    def __init__(self, guide, settings):
+    def __init__(self, guide, settings, *, direct_drag=False):
         self.guide = guide
         self.settings = settings
+        self.direct_drag = direct_drag
         self.elements = {item["family"]: item["element"].lower() for item in guide.catalog}
         self.reset()
 
@@ -36,6 +37,7 @@ class FormationsController:
         self.completed = 0
         self.session_at = None
         self.stage = None
+        self.confirmed_stage = None
         self.formation = None
         self.placed = {}
         self.pending = None
@@ -100,20 +102,39 @@ class FormationsController:
             return previous[1] <= current[1] <= previous[1] + 10
         return current[0] == previous[0] + 1 and current[1] <= 10
 
+    def observe_stage(self, obs, now, *, read_only=False):
+        """Settle a screen label and update display-only stage confirmation.
+
+        Return whether the observation is stable. Read-only observations may
+        follow manual progress beyond the active session's expected range;
+        they never change battle progress, pending actions or session limits.
+        """
+        key = (obs.state, obs.stage)
+        if key != self.stable_key:
+            self.stable_key, self.stable_at, self.stable_frames = key, now, 1
+            return False
+        self.stable_frames += 1
+        if self.stable_frames < 2 or now - self.stable_at < .25:
+            return False
+        if obs.state == "PREP" and (self.stable_frames < 3 or now - self.stable_at < .75):
+            return False
+        stage = obs.stage
+        valid_stage = (isinstance(stage, (tuple, list)) and len(stage) == 2
+                       and all(isinstance(value, int) and not isinstance(value, bool)
+                               for value in stage)
+                       and stage[0] >= 1 and 1 <= stage[1] <= 80)
+        if (obs.state in ("PREP", "BATTLE") and valid_stage
+                and (read_only or self._plausible_stage(stage))):
+            self.confirmed_stage = tuple(stage)
+        return True
+
     def observe(self, obs, now):
         if self.session_at is None:
             self.session_at = now
         limit = self._limits(now)
         if limit:
             return limit
-        key = (obs.state, obs.stage)
-        if key != self.stable_key:
-            self.stable_key, self.stable_at, self.stable_frames = key, now, 1
-            return None
-        self.stable_frames += 1
-        if self.stable_frames < 2 or now - self.stable_at < .25 or now < self.next_action_at:
-            return None
-        if obs.state == "PREP" and (self.stable_frames < 3 or now - self.stable_at < .75):
+        if not self.observe_stage(obs, now) or now < self.next_action_at:
             return None
         if obs.state == "UNKNOWN":
             if self.unknown_at is None:
@@ -236,7 +257,7 @@ class FormationsController:
             return self._pause("上陣數量與操作記錄不符，已暫停")
         remaining = [cell for cell in self.formation.cells if cell[2] not in self.placed]
         outside_buffer = [cell for cell in remaining if cell[:2] != self.BUFFER_CELL]
-        if outside_buffer:
+        if outside_buffer and not self.direct_drag:
             # Keep a free front cell for roster drags that would scroll sideways.
             remaining = outside_buffer
         if not remaining:
@@ -264,7 +285,7 @@ class FormationsController:
                 target = obs.grid[row][column]
                 horizontal = abs(card.center[0] - target[0])
                 vertical = card.center[1] - target[1]
-                if ((row, column) != self.BUFFER_CELL
+                if (not self.direct_drag and (row, column) != self.BUFFER_CELL
                         and horizontal > vertical * (800 / 360) * .75):
                     return FormationAction("stage", card.center,
                                            obs.grid[self.BUFFER_CELL[0]][self.BUFFER_CELL[1]],
@@ -348,11 +369,19 @@ class FormationsController:
     def commit(self, action, now):
         self.pending = action
         self.pending_at = now
-        self.next_action_at = now + .65
+        cooldown = .65
+        if self.direct_drag:
+            if action.name in ("place", "stage", "relocate"):
+                cooldown = .18
+            elif action.name in ("reset_scroll", "search_scroll"):
+                cooldown = .22
+            else:
+                cooldown = .35
+        self.next_action_at = now + cooldown
         self.reason = action.reason
         if action.name in ("water", "fire", "grass", "rock", "lightning"):
             self.filter = action.name
-            self.reset_swipes = 2
+            self.reset_swipes = 1 if self.direct_drag else 2
             self.search_swipes = 0
         elif action.name == "reset_scroll":
             self.reset_swipes -= 1

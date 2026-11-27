@@ -51,7 +51,7 @@ class ControllerTests(unittest.TestCase):
         action = self.stable(observation())
         self.assertEqual(action.name, "water")
         self.commit(action)
-        for _ in range(2):
+        for _ in range(1 if self.controller.direct_drag else 2):
             action = self.controller.observe(observation(cards=(card(),)), self.now)
             self.assertEqual(action.name, "reset_scroll")
             self.commit(action)
@@ -103,6 +103,49 @@ class ControllerTests(unittest.TestCase):
         self.now += 6.
         result = self.controller.observe(observation(count=1, cards=(card(),)), self.now)
         self.assertTrue(result.pause)
+
+    def test_direct_wide_drag_still_requires_count_and_final_cell_acknowledgement(self):
+        guide = Guide()
+        guide.formation = SimpleNamespace(cells=((4, 4, "fish"),))
+        self.controller = FormationsController(guide, self.settings, direct_drag=True)
+        place = self.prepared()
+        self.assertEqual((place.name, place.cell, place.destination),
+                         ("place", (4, 4), None))
+        self.assertEqual(place.end, GRID[4][4])
+        self.controller.commit(place, self.now)
+        self.assertIsNone(self.controller.observe(
+            observation(count=1, placement=("fish", 4, 4)), self.now + .17))
+        self.assertFalse(self.controller.placed)
+        self.assertIsNone(self.controller.observe(observation(count=0), self.now + .19))
+        self.assertIsNone(self.controller.observe(observation(count=1), self.now + .20))
+        self.assertFalse(self.controller.placed)
+        start = self.controller.observe(
+            observation(count=1, placement=("fish", 4, 4)), self.now + .25)
+        self.assertEqual(start.name, "start")
+        self.assertEqual(self.controller.placed, {"fish": (4, 4)})
+
+    def test_direct_profile_resets_roster_once_then_places(self):
+        self.controller = FormationsController(Guide(), self.settings, direct_drag=True)
+        element = self.stable(observation())
+        self.commit(element)
+        self.assertEqual(self.controller.reset_swipes, 1)
+        reset = self.controller.observe(observation(cards=(card(),)), self.now)
+        self.assertEqual(reset.name, "reset_scroll")
+        self.commit(reset)
+        place = self.controller.observe(observation(cards=(card(),)), self.now)
+        self.assertEqual(place.name, "place")
+        self.assertEqual(self.controller.reset_swipes, 0)
+
+    def test_direct_profile_cooldowns_preserve_legacy_defaults(self):
+        fast = FormationsController(Guide(), self.settings, direct_drag=True)
+        for name, expected in (("place", .18), ("stage", .18), ("relocate", .18),
+                               ("reset_scroll", .22), ("search_scroll", .22),
+                               ("clear", .35), ("water", .35)):
+            with self.subTest(action=name):
+                fast.commit(FormationAction(name), 10.)
+                self.assertAlmostEqual(fast.next_action_at, 10. + expected)
+                self.controller.commit(FormationAction(name), 10.)
+                self.assertAlmostEqual(self.controller.next_action_at, 10.65)
 
     def test_sideways_roster_drag_uses_buffer_then_verifies_final_cell(self):
         self.controller.guide.formation = SimpleNamespace(cells=((4, 4, "fish"),))
@@ -213,6 +256,72 @@ class ControllerTests(unittest.TestCase):
         action = self.stable(observation(count=15, stage=(1, 1)))
         self.assertTrue(action.pause)
         self.assertIn("1-1", action.reason)
+
+    def test_missing_guide_retains_confirmed_stage_for_coverage_forecast(self):
+        action = self.stable(observation(count=15, stage=(76, 5)))
+        self.assertTrue(action.pause)
+        self.assertEqual(self.controller.confirmed_stage, (76, 5))
+        self.assertIsNone(self.controller.stage)
+        self.assertIsNone(self.controller.battle_stage)
+        self.assertIsNone(self.controller.formation)
+
+    def test_confirmed_battle_stage_advances_without_changing_arranged_stage(self):
+        self.controller.stage = self.controller.battle_stage = (26, 45)
+        self.assertIsNone(self.stable(observation(state="BATTLE", stage=(26, 46))))
+        self.assertEqual(self.controller.confirmed_stage, (26, 46))
+        self.assertEqual(self.controller.stage, (26, 45))
+        self.assertEqual(self.controller.battle_stage, (26, 46))
+        self.assertIsNone(self.stable(observation(state="BATTLE", stage=(25, 4))))
+        self.assertEqual(self.controller.confirmed_stage, (26, 46))
+
+    def test_new_session_clears_confirmed_stage_but_pause_retains_last_confirmation(self):
+        self.controller.confirmed_stage = (27, 1)
+        self.controller.invalidate()
+        self.assertEqual(self.controller.confirmed_stage, (27, 1))
+        self.controller.reset()
+        self.assertIsNone(self.controller.confirmed_stage)
+
+    def test_read_only_stage_confirmation_waits_without_changing_session_or_actions(self):
+        self.controller.pending = FormationAction("place", (.15, .74), (.5, .4), "fish", (1, 2))
+        self.controller.placed = {"fish": (1, 2)}
+        self.controller.next_action_at = 100.
+        unchanged = {key: value for key, value in vars(self.controller).items()
+                     if key not in ('stable_key', 'stable_at', 'stable_frames', 'confirmed_stage')}
+        obs = observation(stage=(76, 5), count=15)
+        self.assertFalse(self.controller.observe_stage(obs, 10., read_only=True))
+        self.assertFalse(self.controller.observe_stage(obs, 10.4, read_only=True))
+        self.assertIsNone(self.controller.confirmed_stage)
+        self.assertTrue(self.controller.observe_stage(obs, 10.8, read_only=True))
+        self.assertEqual(self.controller.confirmed_stage, (76, 5))
+        self.assertEqual({key: vars(self.controller)[key] for key in unchanged}, unchanged)
+
+    def test_read_only_progress_can_jump_without_bypassing_active_progress_checks(self):
+        self.controller.stage = self.controller.battle_stage = (26, 45)
+        obs = observation(stage=(27, 30), count=15)
+        for now in (10., 10.4, 10.8):
+            self.controller.observe_stage(obs, now, read_only=True)
+        self.assertEqual(self.controller.confirmed_stage, (27, 30))
+        self.assertEqual(self.controller.stage, (26, 45))
+        self.assertEqual(self.controller.battle_stage, (26, 45))
+        self.assertIsNone(self.controller.observe(obs, 11.))
+        self.assertIsNone(self.controller.formation)
+        self.assertEqual(self.controller.completed, 0)
+
+    def test_read_only_battle_confirmation_uses_stable_valid_stage_labels(self):
+        obs = observation(state="BATTLE", stage=(80, 1))
+        self.assertFalse(self.controller.observe_stage(obs, 10., read_only=True))
+        self.assertFalse(self.controller.observe_stage(obs, 10.2, read_only=True))
+        self.assertTrue(self.controller.observe_stage(obs, 10.3, read_only=True))
+        self.assertEqual(self.controller.confirmed_stage, (80, 1))
+        self.assertFalse(self.controller.battle_seen)
+        self.assertIsNone(self.controller.battle_stage)
+        for stage in ((0, 1), (1, 0), (1, 81), (True, 1), (1, False), (1, 2.5)):
+            with self.subTest(stage=stage):
+                self.controller.reset()
+                invalid = observation(state="BATTLE", stage=stage)
+                self.controller.observe_stage(invalid, 10., read_only=True)
+                self.controller.observe_stage(invalid, 10.4, read_only=True)
+                self.assertIsNone(self.controller.confirmed_stage)
 
     def test_missing_stage_waits_for_settling_before_pausing_without_input(self):
         obs = observation(count=15, stage=None)

@@ -108,6 +108,17 @@ class FormationVisionTests(unittest.TestCase):
         self.assertIn('start', obs.targets)
         self.assertFalse(self.detector.detect(self.image('prep')).auto_locked)
 
+    def test_actual_chapter_transition_preparation_screens(self):
+        for name, stage, locked, auto in (
+                ('chapter26_final', (26, 80), True, None),
+                ('chapter27_prep', (27, 1), False, True)):
+            with self.subTest(name=name):
+                obs = self.detector.detect(self.image(name))
+                self.assertEqual((obs.state, obs.stage, obs.unit_count), ('PREP', stage, 15))
+                self.assertEqual(obs.auto_locked, locked)
+                self.assertIs(obs.auto_battle, auto)
+                self.assertIn('start', obs.targets)
+
     def test_stage_reader_rejects_gap_left_by_missing_leading_digit(self):
         image = cv2.resize(self.image('stage55'), (720, 1600), interpolation=cv2.INTER_AREA)
         self.assertEqual(self.detector._stage(image), (26, 55))
@@ -115,6 +126,16 @@ class FormationVisionTests(unittest.TestCase):
         # The previous reader silently changed this real label to 26-5.
         image[111:133, 319:334] = 0
         self.assertIsNone(self.detector._stage(image))
+
+    def test_real_stage_seventy_one_header_reads_stream_and_fresh_capture(self):
+        for name in ('stage71_stream', 'stage71_fresh'):
+            with self.subTest(name=name):
+                image = cv2.resize(self.image(name), (720, 1600),
+                                   interpolation=cv2.INTER_AREA)
+                self.assertEqual(self.detector._stage(image), (26, 71))
+                # Losing the leading 7 must not turn this stage into 26-1.
+                image[109:135, 320:337] = 0
+                self.assertIsNone(self.detector._stage(image))
 
     def test_real_roster_cards_resolve_forms_to_family(self):
         obs = self.detector.detect(self.image('clear'))

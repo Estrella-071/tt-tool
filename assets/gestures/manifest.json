@@ -1,0 +1,8 @@
+{
+  "protocol": 1,
+  "min_sdk": 23,
+  "main_class": "org.tttool.input.InputBridge",
+  "sha256": "af4de802f0f9e6f128b75fd19db6bbf01fb21c2aeb69142e8df4fbe625d005c1",
+  "source_sha256": "dc215429c75c1e4dea24bcf6b57a7974fad329cf81087901664e919e9783edc3",
+  "source": "tools/android/InputBridge.java"
+}

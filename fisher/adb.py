@@ -64,6 +64,8 @@ class Adb:
         self._lock = threading.Lock()
         self._processes = set()
         self.closed = threading.Event()
+        self._input_lock = threading.RLock()
+        self._gesture_transport = None
 
     def call(self, args, timeout=4, selected=True):
         if self.closed.is_set():
@@ -124,7 +126,8 @@ class Adb:
                 raise ValueError("按壓時間超出範圍")
             args = ["shell", "input", "swipe", str(int(x)), str(int(y)),
                     str(int(x)), str(int(y)), str(int(hold_ms))]
-        self.call(args, timeout=2)
+        with self._input_lock:
+            self.call(args, timeout=2)
 
     def foreground(self):
         text = self.call(["shell", "dumpsys", "window", "displays"], timeout=3).decode("utf-8", "replace")
@@ -148,11 +151,52 @@ class Adb:
                 or not isinstance(value, (int, float)) or not math.isfinite(value)
                 or value < 0 or value > 20000 for value in points)):
             raise ValueError("拖曳位置無效")
-        self.call(["shell", "input", "swipe", *(str(round(value)) for value in points),
-                   str(duration_ms)], timeout=duration_ms / 1000 + 2)
+        with self._input_lock:
+            self.call(["shell", "input", "swipe", *(str(round(value)) for value in points),
+                       str(duration_ms)], timeout=duration_ms / 1000 + 2)
+
+    def gesture(self, points, duration_ms=600, cancel=None, cancel_event=None):
+        """Send one continuous path; False means cancellation was acknowledged.
+
+        The helper is deployed lazily here, never for capture or preview. Input
+        errors are not retried as a different gesture because a DOWN may have
+        reached the game. Existing straight ``swipe`` callers remain unchanged.
+        """
+        from .gesture_transport import GestureTransport
+        if cancel is not None and cancel_event is not None:
+            raise ValueError('請只指定一種手勢取消條件')
+        cancel = cancel if cancel is not None else cancel_event
+        with self._input_lock:
+            if self.closed.is_set():
+                raise AdbError('ADB 工作階段已關閉')
+            if self._gesture_transport is None:
+                self._gesture_transport = GestureTransport(self)
+            return self._gesture_transport.gesture(points, duration_ms, cancel)
+
+    def prepare_gestures(self, cancel=None):
+        """Prepare only an armed input session; callers then require a fresh frame.
+
+        Explicit preparation may replace a stopped helper. ``gesture`` itself
+        never renews a dead connection or retries an uncertain touch stream.
+        """
+        from .gesture_transport import GestureTransport
+        with self._input_lock:
+            if self.closed.is_set():
+                raise AdbError('ADB 工作階段已關閉')
+            transport = self._gesture_transport
+            if transport is not None:
+                dead = transport.process is not None and transport.process.poll() is not None
+                if transport.stopping.is_set() or dead:
+                    transport.close()
+                    self._gesture_transport = None
+            if self._gesture_transport is None:
+                self._gesture_transport = GestureTransport(self)
+            return self._gesture_transport.prepare(cancel)
 
     def close(self):
         self.closed.set()
+        if self._gesture_transport is not None:
+            self._gesture_transport.close()
         with self._lock:
             for p in tuple(self._processes):
                 if p.poll() is None:

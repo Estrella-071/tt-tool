@@ -18,7 +18,10 @@ class LocalizationTests(unittest.TestCase):
             '釣魚', '遺跡探險', '開始釣魚', '暫停釣魚', '繼續探險', '結束  Esc',
             '主線推關', '主線推關設定', '開始推關', '暫停推關', '繼續推關', '已通關',
             '攻略來源 ↗', '依攻略重新佈陣並繼續自動戰鬥',
+            '等待辨識關卡，檢查本章攻略缺漏', '本章攻略完整', '本章後續攻略完整',
+            '本章缺少攻略：', '僅預告攻略缺漏；遊戲自動通過時不需介入。',
             '觀察辨識，不操作手機', '持續推關', '佈陣後挑戰次數上限', '同一攻略失敗後重試次數',
+            '仿手動拖曳', '平滑拖曳，讓軌跡緩慢微幅變化，並稍微變化按下與放開位置；關閉後使用固定路徑。',
             '重試設為 0 時，同一關套用攻略後失敗即暫停。',
             '暫停或結束只會停止工具操作；已開啟的遊戲內自動戰鬥仍會繼續。',
             '四種等級外觀視為同一塔塔；缺少攻略或無法確認佈陣時暫停。',
@@ -83,6 +86,13 @@ class LocalizationTests(unittest.TestCase):
             status = translate('26-45 · 依攻略拖曳塔塔至網格', language)
             self.assertIn('26-45', status)
             self.assertNotIn('依攻略', status)
+            coverage = translate('第 28 章攻略：78/80 關', language)
+            self.assertIn('28', coverage)
+            self.assertIn('78/80', coverage)
+            self.assertNotIn('章攻略', coverage)
+            forecast = translate('預計需手動處理：28-31（攻略未收錄）', language)
+            self.assertIn('28-31', forecast)
+            self.assertNotIn('攻略未收錄', forecast)
 
     def test_dynamic_errors_and_device_ids(self):
         source = 'ADB 輸入結果未確認，持續確認畫面：ADB 回應逾時；請檢查 USB 連線與手機授權'

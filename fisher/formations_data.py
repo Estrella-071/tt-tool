@@ -6,6 +6,8 @@ from pathlib import Path
 
 
 ASSET_DIRECTORY = Path(__file__).resolve().parent.parent / 'assets' / 'formations'
+CHAPTER_COUNT = 79
+STAGES_PER_CHAPTER = 80
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,41 @@ class FormationGuide:
     def family_for(self, form):
         """Treat every evolution and Glitter artwork as the same Tatari family."""
         return self._forms[form.split(':', 1)[0]]
+
+    def chapter_coverage(self, chapter, stage=1):
+        """Describe exact guide gaps and the next gap at or after this stage.
+
+        Ranges are inclusive. The next range starts at the requested stage when
+        that stage is already inside a gap. This forecasts missing guide data;
+        it does not predict when a battle will fail or require a new formation.
+        """
+        if (isinstance(chapter, bool) or not isinstance(chapter, int)
+                or chapter < 1):
+            raise ValueError('Chapter must be a positive integer')
+        if (isinstance(stage, bool) or not isinstance(stage, int)
+                or not 1 <= stage <= STAGES_PER_CHAPTER):
+            raise ValueError('Stage must be an integer from 1 to 80')
+        missing = [number for number in range(1, STAGES_PER_CHAPTER + 1)
+                   if (chapter, number) not in self._stages]
+        ranges = []
+        for number in missing:
+            if not ranges or number != ranges[-1][1] + 1:
+                ranges.append([number, number])
+            else:
+                ranges[-1][1] = number
+        next_range = next(([max(start, stage), end] for start, end in ranges
+                           if end >= stage), None)
+        return {
+            'chapter': chapter, 'stage': stage, 'total_stages': STAGES_PER_CHAPTER,
+            'available_count': STAGES_PER_CHAPTER - len(missing),
+            'missing_count': len(missing), 'missing_ranges': ranges,
+            'next_missing_stage': next_range[0] if next_range is not None else None,
+            'next_missing_range': next_range,
+        }
+
+    def coverage_summary(self):
+        """Include every supported chapter, even chapters with no guide boards."""
+        return [self.chapter_coverage(chapter) for chapter in range(1, CHAPTER_COUNT + 1)]
 
     @property
     def stage_count(self):

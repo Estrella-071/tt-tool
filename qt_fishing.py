@@ -215,10 +215,11 @@ class PhonePreview(QtWidgets.QWidget):
         p.save();p.setClipPath(path)
         if self.image.isNull():
             p.fillRect(screen, QtGui.QColor('#242231'))
-            p.setPen(QtGui.QColor('#cbc5d7'))
-            text_layout = QtGui.QTextOption(QtCore.Qt.AlignmentFlag.AlignCenter)
-            text_layout.setWrapMode(QtGui.QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
-            p.drawText(screen.adjusted(10, 4, -10, -4), self.message, text_layout)
+            if screen.width() >= 110:
+                p.setPen(QtGui.QColor('#cbc5d7'))
+                text_layout = QtGui.QTextOption(QtCore.Qt.AlignmentFlag.AlignCenter)
+                text_layout.setWrapMode(QtGui.QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+                p.drawText(screen.adjusted(10, 4, -10, -4), self.message, text_layout)
         else:
             p.setOpacity(.65+.35*self._reveal);p.drawImage(screen,self.image)
             if self.frame_id != self.painted_id:
@@ -245,6 +246,7 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.connection_diagnostic = ''
         self.ui_preferences = {}
         self.selected_device = None
+        self.guide_coverage = None
         try:
             if self.settings_path.exists():self.saved.update(validate_phone_settings(json.loads(self.settings_path.read_text(encoding='utf-8'))))
         except (OSError,ValueError,TypeError):pass
@@ -319,6 +321,10 @@ class FishingWindow(QtWidgets.QMainWindow):
         mode_line.setColumnStretch(0, 1);mode_line.setColumnStretch(1, 1);outer.addLayout(mode_line)
         self.title_spacer=QtWidgets.QSpacerItem(0,30,QtWidgets.QSizePolicy.Policy.Minimum,QtWidgets.QSizePolicy.Policy.Fixed);outer.addItem(self.title_spacer);self.control_title=self.label('釣魚控制','controlTitle');outer.addWidget(self.control_title)
         self.mode_summary=self.label('','controlSubtitle');outer.addWidget(self.mode_summary)
+        self.guide_forecast = self.label('', 'sectionTitle')
+        self.guide_forecast.setTextInteractionFlags(
+            QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+        outer.addWidget(self.guide_forecast)
         self.formations_source = self.button('攻略來源 ↗', self.open_formations_source)
         self.formations_source.setToolTip('Critter Formations · critterformations.com')
         self.update_mode_summary()
@@ -436,10 +442,40 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.update_mode_summary();self.update_action_buttons()
         if self._last_messages is not None:self.show_status(*self._last_messages)
     def update_mode_summary(self):
+        self.guide_forecast.setVisible(self.mode == 'formations')
         if self.mode == 'formations':
-            source = ('觀察辨識，不操作手機' if self.draft_settings.get('formations_observe_only', False)
-                      else '依攻略重新佈陣並繼續自動戰鬥')
+            coverage = self.guide_coverage
+            if coverage is None:
+                source = ('觀察辨識，不操作手機' if self.draft_settings.get('formations_observe_only', False)
+                          else '依攻略重新佈陣並繼續自動戰鬥')
+                self.set_text(self.mode_summary, source)
+                self.set_text(self.guide_forecast, '等待辨識關卡，檢查本章攻略缺漏')
+                self.guide_forecast.setToolTip('')
+                self.guide_forecast.setAccessibleDescription('')
+                return
+            chapter = coverage['chapter']
+            available = coverage['available_count']
+            total = coverage['total_stages']
+            source = f'第 {chapter} 章攻略：{available}/{total} 關'
+            if self.draft_settings.get('formations_observe_only', False):
+                source = '觀察辨識，不操作手機 · ' + source
             self.set_text(self.mode_summary, source)
+            next_missing = coverage['next_missing_stage']
+            if next_missing is not None:
+                forecast = f'預計需手動處理：{chapter}-{next_missing}（攻略未收錄）'
+            else:
+                forecast = '本章攻略完整' if coverage['missing_count'] == 0 else '本章後續攻略完整'
+            self.set_text(self.guide_forecast, forecast)
+            missing = []
+            for start, end in coverage['missing_ranges']:
+                missing.append(f'{chapter}-{start}' if start == end else f'{chapter}-{start}–{end}')
+            if missing:
+                detail = self.tr('本章缺少攻略：') + ', '.join(missing)
+            else:
+                detail = self.tr('本章攻略完整')
+            detail += '\n' + self.tr('僅預告攻略缺漏；遊戲自動通過時不需介入。')
+            self.guide_forecast.setToolTip(detail)
+            self.guide_forecast.setAccessibleDescription(detail)
             return
         if self.mode == 'ruins':
             normal=self.draft_settings['ruins_normal_threshold'];red=self.draft_settings['ruins_red_threshold']
@@ -448,6 +484,18 @@ class FishingWindow(QtWidgets.QMainWindow):
         limit='持續釣魚' if self.draft_settings['continuous'] else '依設定上限停止'
         human='模擬手動操作' if self.draft_settings['humanize'] else '標準操作'
         self.set_text(self.mode_summary,f'{limit}  ·  {human}')
+
+    def update_guide_coverage(self, coverage, *, clear=False):
+        """Keep confirmed chapter coverage through transient unrecognized frames."""
+        if clear:
+            self.guide_coverage = None
+        elif coverage is not None:
+            if coverage == self.guide_coverage:
+                return
+            self.guide_coverage = deepcopy(coverage)
+        else:
+            return
+        self.update_mode_summary()
     def apply_mode(self):
         ruins=self.mode=='ruins'
         formations = self.mode == 'formations'
@@ -460,10 +508,12 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.set_text(self.stat_titles[0], '已開始' if ruins or formations else '下鉤')
         self.set_text(self.stat_titles[1], '已通關' if formations else '已完成' if ruins else '結算')
         self.update_mode_summary();self.update_action_buttons()
+        self.fit_action_controls()
     def switch_mode(self,mode):
         if mode not in ('fishing', 'ruins', 'formations') or mode==self.mode or self.busy:return
         connected=self.runner is not None
         if connected:self.runner.close();self.runner=None;self.set_connected(False)
+        self.guide_coverage = None
         self.pending_start=False;self.mode=mode;self.apply_mode();self.cast_count.setText('—');self.result_count.setText('—')
         self.save_ui_preference('activity', mode)
         if connected:self.set_text(self.headline,'正在切換模式');self.set_text(self.detail,'重新連線手機。');self.connect_device()
@@ -483,6 +533,16 @@ class FishingWindow(QtWidgets.QMainWindow):
         text=('暫停' if active else '繼續' if session else '開始')+task
         for button in (self.start_btn,self.compact_start):button.setEnabled(bool(active or ready));self.set_text(button,text)
         for button in (self.pause_btn,self.compact_pause):button.setEnabled(bool(active or session))
+
+    def fit_action_controls(self, compact=None):
+        if compact is None:
+            aspect = self.width() / max(1, self.height())
+            compact = ((self.width() < 760 and aspect < 1.0)
+                       or (self.width() < 1200 and aspect < .85))
+        use_footer = compact or (self.mode == 'formations' and self.height() < 760)
+        self.compact_controls.setVisible(use_footer)
+        self.start_btn.setVisible(not use_footer)
+        self.pause_btn.setVisible(not use_footer)
     def update_space_shortcut(self,old,new):
         command_buttons = (self.usb_help, self.connection_tools, self.maintenance_button, self.language_button)
         widget=new
@@ -528,6 +588,12 @@ class FishingWindow(QtWidgets.QMainWindow):
         observe = QtWidgets.QCheckBox(self.tr('觀察辨識，不操作手機'))
         observe.setChecked(settings.get('formations_observe_only', False))
         content.addWidget(observe)
+        humanize = QtWidgets.QCheckBox(self.tr('仿手動拖曳'))
+        humanize.setChecked(settings['humanize'])
+        humanize_description = self.tr('平滑拖曳，讓軌跡緩慢微幅變化，並稍微變化按下與放開位置；關閉後使用固定路徑。')
+        humanize.setToolTip(humanize_description)
+        humanize.setAccessibleDescription(humanize_description)
+        content.addWidget(humanize)
         continuous = QtWidgets.QCheckBox(self.tr('持續推關'))
         continuous.setChecked(settings['continuous'])
         content.addWidget(continuous)
@@ -559,15 +625,16 @@ class FishingWindow(QtWidgets.QMainWindow):
         controls.addWidget(self.button('取消', dialog.reject))
         controls.addWidget(self.button('儲存並立即套用', dialog.accept, 'primary'))
         content.addLayout(controls)
-        return dialog, observe, continuous, fields
+        return dialog, observe, continuous, fields, humanize
 
     def open_formations_settings(self):
-        dialog, observe, continuous, fields = self.formations_settings_dialog()
+        dialog, observe, continuous, fields, humanize = self.formations_settings_dialog()
         try:
             if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
                 return
             settings = self.settings()
             settings['formations_observe_only'] = observe.isChecked()
+            settings['humanize'] = humanize.isChecked()
             settings['continuous'] = continuous.isChecked()
             for key, field in fields.items():
                 settings[key] = field.value()
@@ -668,6 +735,7 @@ class FishingWindow(QtWidgets.QMainWindow):
                 self.show_connection_failure('請將手機轉為直向。')
                 return
             shape = frame.image.shape[:2]
+            self.update_guide_coverage(None, clear=True)
             if self.mode in self.pending_profile_reset:
                 DeviceProfileStore().clear(serial, shape, self.mode, cfg['crop'])
                 self.pending_profile_reset.discard(self.mode)
@@ -702,6 +770,7 @@ class FishingWindow(QtWidgets.QMainWindow):
         if self.runner:self.runner.close();self.runner=None
         self.clear_preview('已中斷連線')
         self.set_connected(False);self.set_text(self.headline,'已中斷連線')
+        self.update_guide_coverage(None, clear=True)
     def clear_preview(self, message):
         self.preview_message = message
         for preview in (self.preview_label, self.zoom_preview):
@@ -902,6 +971,8 @@ class FishingWindow(QtWidgets.QMainWindow):
         if self.pending_start and self.runner.ready.is_set():
             self.pending_start = False
             self.runner.arm(self.observe_requested())
+        if self.mode == 'formations':
+            self.update_guide_coverage(latest.get('guide_coverage'))
         self.show_status(latest['status'],latest['state'],latest['reason'])
         if latest['image'] is not None and self.preview.isChecked():
             img=latest['image'];self.frame=img;qimg=QtGui.QImage(img.data,img.shape[1],img.shape[0],img.strides[0],QtGui.QImage.Format.Format_BGR888).copy()
@@ -943,8 +1014,7 @@ class FishingWindow(QtWidgets.QMainWindow):
             self.body.setDirection(desired)
             if not self.preview_label.image.isNull():
                 self.preview_label.reveal.stop();self.preview_label.reveal.setStartValue(.72);self.preview_label.reveal.setEndValue(1.0);self.preview_label.reveal.start()
-        self.compact_controls.setVisible(compact)
-        self.start_btn.setVisible(not compact);self.pause_btn.setVisible(not compact)
+        self.fit_action_controls(compact)
         self.left.setMaximumWidth(16777215 if compact else 440 if self.width()>=1500 else 360)
         self.preview_label.setMinimumHeight(140 if compact else 180)
         self.left.setMaximumHeight(500 if compact else 16777215)

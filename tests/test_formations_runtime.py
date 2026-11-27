@@ -7,6 +7,9 @@ import numpy as np
 
 from fisher.adb import PHONE_DEFAULTS, Frame, validate_phone_settings
 from fisher.formations_controller import FormationAction
+from fisher.formations_data import FormationGuide
+from fisher.formations_controller import FormationsController
+from fisher.formations_vision import FormationObservation
 from fisher.formations_runtime import FormationsRunner
 
 
@@ -15,6 +18,7 @@ class RuntimeTests(unittest.TestCase):
     def setUp(self, _):
         self.runner = FormationsRunner("adb", "test", dict(PHONE_DEFAULTS), (2670, 1200))
         self.runner.controller = Mock()
+        self.runner.controller.direct_drag = False
         self.runner.active.set()
         self.runner.observe_only = False
         self.runner.foreground_ok = True
@@ -61,6 +65,112 @@ class RuntimeTests(unittest.TestCase):
         self.runner.controller.commit.assert_not_called()
         self.runner.controller.invalidate.assert_called_once()
         self.assertFalse(self.runner.active.is_set())
+
+    def test_fast_drag_uses_one_vertical_first_path_in_physical_pixels(self):
+        self.runner.controller.direct_drag = True
+        self.runner.settings['humanize'] = False
+        self.assertTrue(self.runner._send_action(self.action, self.frame, (0, 0, 720, 1602)))
+        self.runner.adb.swipe.assert_not_called()
+        self.runner.adb.gesture.assert_called_once()
+        points, duration = self.runner.adb.gesture.call_args.args
+        self.assertEqual(points[0], (120., 1975.8))
+        self.assertAlmostEqual(points[-1][0], 600.)
+        self.assertAlmostEqual(points[-1][1], 1068.)
+        self.assertEqual(duration, 580)
+        self.assertTrue(all(point[0] == 120. for point in points[:8]))
+        self.assertLess(points[7][1], points[0][1])
+        self.runner.controller.commit.assert_called_once()
+
+    def test_acknowledged_gesture_cancel_does_not_commit_a_placement(self):
+        self.runner.controller.direct_drag = True
+        self.runner.controller.next_action_at = 0.
+        self.runner.adb.gesture.return_value = False
+        self.assertFalse(self.runner._send_action(self.action, self.frame, (0, 0, 720, 1602)))
+        self.runner.controller.invalidate.assert_called_once()
+        self.runner.controller.commit.assert_not_called()
+
+    def _single_passive_frame(self, controller=None):
+        self.runner.active.clear()
+        self.runner.capture = Mock()
+        self.runner.capture.width, self.runner.capture.height = 720, 1602
+        self.runner.capture.snapshot.return_value = (self.frame, None)
+        detector = Mock()
+        detector.detect.return_value = FormationObservation(state='PREP', stage=(26, 75))
+        emitted = []
+
+        def emit(data):
+            emitted.append(data)
+            self.runner.stop.set()
+
+        self.runner.emit = emit
+        with patch('fisher.formations_runtime.FormationDetector', return_value=detector):
+            if controller is None:
+                self.runner._run()
+            else:
+                with patch('fisher.formations_runtime.FormationsController', return_value=controller):
+                    self.runner._run()
+        return emitted
+
+    def test_preview_never_deploys_or_sends_gestures(self):
+        self._single_passive_frame()
+        self.runner.adb.prepare_gestures.assert_not_called()
+        self.runner.adb.gesture.assert_not_called()
+        self.runner.adb.tap.assert_not_called()
+
+    def test_coverage_metadata_uses_confirmed_battle_stage(self):
+        guide = FormationGuide()
+        controller = FormationsController(guide, self.runner.settings, direct_drag=True)
+        controller.stage, controller.battle_stage = (26, 71), (26, 75)
+        controller.confirmed_stage = (26, 75)
+        messages = self._single_passive_frame(controller)
+        coverage = messages[-1]['guide_coverage']
+        self.assertEqual((coverage['chapter'], coverage['stage']), (26, 75))
+        self.assertEqual(coverage['available_count'], 80)
+        self.assertIsNone(coverage['next_missing_stage'])
+
+    def test_missing_guide_stage_still_emits_coverage(self):
+        guide = FormationGuide()
+        controller = FormationsController(guide, self.runner.settings, direct_drag=True)
+        controller.confirmed_stage = (76, 5)
+        messages = self._single_passive_frame(controller)
+        coverage = messages[-1]['guide_coverage']
+        self.assertEqual((coverage['chapter'], coverage['next_missing_stage']), (76, 5))
+        self.assertEqual(coverage['available_count'], 29)
+
+    def test_preview_confirms_stage_and_forecasts_without_arming(self):
+        self.runner.active.clear()
+        self.runner.foreground_ready = lambda now: True
+        self.runner.capture = Mock()
+        self.runner.capture.width, self.runner.capture.height = 720, 1602
+        self.runner.capture.available.wait.side_effect = lambda _: time.sleep(.04)
+        sequence = 0
+
+        def snapshot():
+            nonlocal sequence
+            sequence += 1
+            now = time.perf_counter()
+            return Frame(self.frame.image, now, now, .02, sequence), None
+
+        self.runner.capture.snapshot.side_effect = snapshot
+        detector = Mock()
+        detector.detect.return_value = FormationObservation(state='PREP', stage=(76, 5))
+        emitted = []
+        began = time.perf_counter()
+
+        def emit(data):
+            emitted.append(data)
+            if data.get('guide_coverage') is not None or time.perf_counter()-began > 2:
+                self.runner.stop.set()
+
+        self.runner.emit = emit
+        with patch('fisher.formations_runtime.FormationDetector', return_value=detector):
+            self.runner._run()
+        self.assertEqual(emitted[-1]['guide_coverage']['next_missing_stage'], 5)
+        self.assertIsNone(self.runner.controller.session_at)
+        self.assertEqual((self.runner.controller.started, self.runner.controller.completed), (0, 0))
+        self.runner.adb.prepare_gestures.assert_not_called()
+        self.runner.adb.gesture.assert_not_called()
+        self.runner.adb.tap.assert_not_called()
 
     def test_settings_reject_nonfinite_or_unbounded_retry_values(self):
         for invalid in (-1, 11, .5, True, float("nan")):

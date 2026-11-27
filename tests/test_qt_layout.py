@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Responsive behavior and full-device preview regressions."""
 import os
+import queue
 import unittest
 import tempfile
 import json
@@ -26,7 +27,7 @@ class QtLayoutTests(unittest.TestCase):
     def setUp(self):
         self.real_refresh=FishingWindow.refresh
         self.refresh=patch.object(FishingWindow,'refresh',lambda _:None);self.refresh.start()
-        self.temp=tempfile.TemporaryDirectory();self.w=FishingWindow();self.w.settings_path=Path(self.temp.name)/'settings.json';self.w.language_path=Path(self.temp.name)/'ui.json';self.w.show();QtTest.QTest.qWait(950)
+        self.temp=tempfile.TemporaryDirectory();self.w=FishingWindow('fishing');self.w.settings_path=Path(self.temp.name)/'settings.json';self.w.language_path=Path(self.temp.name)/'ui.json';self.w.show();QtTest.QTest.qWait(950)
     def tearDown(self):
         self.w.close();self.app.processEvents();self.refresh.stop();self.temp.cleanup()
     def test_width_and_aspect_control_layout_and_keep_actions_reachable(self):
@@ -212,8 +213,9 @@ class QtLayoutTests(unittest.TestCase):
     def test_main_stage_settings_keep_fishing_geometry_and_enable_limits(self):
         self.w.switch_mode('formations')
         before = self.w.settings()
-        dialog, observe, continuous, fields = self.w.formations_settings_dialog()
+        dialog, observe, continuous, fields, humanize = self.w.formations_settings_dialog()
         self.assertFalse(observe.isChecked())
+        self.assertEqual(humanize.isChecked(), before['humanize'])
         continuous.setChecked(False)
         self.assertTrue(fields['max_casts'].isEnabled())
         self.assertTrue(fields['max_session_minutes'].isEnabled())
@@ -221,6 +223,22 @@ class QtLayoutTests(unittest.TestCase):
         dialog.reject()
         dialog.deleteLater()
         self.assertEqual(self.w.settings(), before)
+
+    def test_main_stage_human_drag_setting_saves_without_changing_geometry(self):
+        self.w.switch_mode('formations')
+        before = self.w.settings()
+        dialog, observe, continuous, fields, humanize = self.w.formations_settings_dialog()
+        humanize.setChecked(False)
+        with patch.object(self.w, 'formations_settings_dialog',
+                          return_value=(dialog, observe, continuous, fields, humanize)), \
+                patch.object(dialog, 'exec', return_value=QtWidgets.QDialog.DialogCode.Accepted):
+            self.w.open_formations_settings()
+        after = self.w.settings()
+        self.assertFalse(after['humanize'])
+        for key in ('crop', 'tap_x', 'tap_y', 'ruins_points'):
+            self.assertEqual(after[key], before[key])
+        saved = json.loads(self.w.settings_path.read_text(encoding='utf-8'))
+        self.assertFalse(saved['humanize'])
 
     def test_main_stage_mode_translates_at_compact_width(self):
         self.w.switch_mode('formations')
@@ -231,7 +249,56 @@ class QtLayoutTests(unittest.TestCase):
             self.assertNotIn('主線', self.w.control_title.text())
             self.assertLessEqual(self.w.formations_mode.width(), self.w.right_scroll.viewport().width())
             self.assertNotIn('開始推關', self.w.start_btn.text())
+            self.assertTrue(self.w.compact_controls.isVisible())
         self.w.set_language('zh_TW', persist=False)
+
+    def test_main_stage_guide_forecast_survives_transient_status_and_clears_on_mode_change(self):
+        self.w.switch_mode('formations')
+        coverage = dict(chapter=28, stage=20, total_stages=80, available_count=78,
+                        missing_count=2, missing_ranges=[[31, 32]],
+                        next_missing_stage=31, next_missing_range=[31, 32])
+        runner = Mock()
+        runner.messages = queue.SimpleQueue()
+        runner.active.is_set.return_value = False
+        runner.ready.is_set.return_value = True
+        runner.session_started.is_set.return_value = False
+        runner.messages.put(dict(status='自動推關中', state='主線戰鬥', reason='unstructured status',
+                                 casts=0, results=0, image=None, fps=0, age_ms=0,
+                                 guide_coverage=coverage))
+        self.w.runner = runner
+        self.w.poll()
+        self.assertEqual(self.w.mode_summary.text(), '第 28 章攻略：78/80 關')
+        forecast = '預計需手動處理：28-31（攻略未收錄）'
+        self.assertEqual(self.w.guide_forecast.text(), forecast)
+        self.assertIn('28-31–32', self.w.guide_forecast.toolTip())
+        self.w.show_status('自動推關中', '主線戰鬥', '28-21 · 等待戰鬥結果')
+        self.w.update_guide_coverage(None)
+        self.assertEqual(self.w.guide_forecast.text(), forecast)
+        self.w.runner = None
+        self.w.switch_mode('fishing')
+        self.assertIsNone(self.w.guide_coverage)
+        self.assertFalse(self.w.guide_forecast.isVisible())
+
+    def test_main_stage_guide_forecast_distinguishes_remaining_coverage_and_translates(self):
+        self.w.switch_mode('formations')
+        coverage = dict(chapter=28, stage=20, total_stages=80, available_count=78,
+                        missing_count=2, missing_ranges=[[31, 32]],
+                        next_missing_stage=31, next_missing_range=[31, 32])
+        self.w.update_guide_coverage(coverage)
+        for language in ('en', 'ja', 'ko'):
+            self.w.set_language(language, persist=False)
+            self.assertIn('78/80', self.w.mode_summary.text())
+            self.assertIn('28-31', self.w.guide_forecast.text())
+            self.assertNotIn('攻略未收錄', self.w.guide_forecast.text())
+        self.w.set_language('zh_TW', persist=False)
+        coverage.update(stage=40, next_missing_stage=None, next_missing_range=None)
+        self.w.update_guide_coverage(coverage)
+        self.assertEqual(self.w.guide_forecast.text(), '本章後續攻略完整')
+        coverage.update(available_count=80, missing_count=0, missing_ranges=[])
+        self.w.update_guide_coverage(coverage)
+        self.assertEqual(self.w.guide_forecast.text(), '本章攻略完整')
+        self.w.update_guide_coverage(None, clear=True)
+        self.assertEqual(self.w.guide_forecast.text(), '等待辨識關卡，檢查本章攻略缺漏')
 
 
 
@@ -337,5 +404,19 @@ class QtLayoutTests(unittest.TestCase):
         self.assertEqual((self.w.preview_label.image.width(),self.w.preview_label.image.height()),(360,800))
         self.assertEqual(self.w.preview_label.image.pixelColor(180,0),QtGui.QColor('red'))
         self.assertEqual(self.w.preview_label.image.pixelColor(180,799),QtGui.QColor('green'))
+
+    def test_narrow_empty_phone_preview_has_no_fragmented_placeholder(self):
+        preview = PhonePreview()
+        preview.setFixedSize(210, 180)
+        preview.setText('Phone screen appears after connecting')
+        preview.show()
+        self.app.processEvents()
+        rendered = preview.grab().toImage()
+        center = rendered.rect().center()
+        colors = {rendered.pixelColor(x, y).name()
+                  for x in range(center.x() - 12, center.x() + 12)
+                  for y in range(center.y() - 30, center.y() + 30)}
+        self.assertEqual(colors, {'#242231'})
+        preview.close()
 
 if __name__=='__main__':unittest.main()

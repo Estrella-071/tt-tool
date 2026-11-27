@@ -13,6 +13,10 @@ PUBLIC_FILES = (
     "tests/test_formations_data.py", "tests/test_formations_vision.py",
     "tests/test_formations_controller.py", "tests/test_formations_runtime.py",
     "tools/import_formations.py",
+    "fisher/gestures.py", "fisher/gesture_transport.py",
+    "assets/gestures/input-bridge.dex", "assets/gestures/manifest.json", "assets/gestures/README.md",
+    "tools/android/InputBridge.java", "tools/build_input_bridge.py",
+    "tests/test_gestures.py", "tests/test_gesture_transport.py",
     "fisher/ruins.py", "fisher/ruins_runtime.py", "fisher/ruins_geometry.py", "fisher/ruins_odds.py", "fisher/ruins_diagnostics.py", "fisher/ruins_battle_result.py", "fisher/ruins_chest.py", "assets/ruins/digits.png", "assets/ruins/lobby_title.png",
     "fisher/device_profiles.py", "fisher/i18n.py", "fisher/visual_settings.py",
     "tests/test_ruins.py", "tests/test_ruins_odds.py", "tests/test_ruins_diagnostics.py", "tests/test_ruins_battle_result.py", "tests/test_ruins_chest.py", "tests/test_device_profiles.py", "tests/test_phone_adaptation.py", "tests/test_i18n.py", "tests/test_visual_settings.py", "tests/assets/ruins/error_dialog.png", "tests/assets/ruins/lobby_stream.png",
@@ -64,9 +68,10 @@ PUBLIC_FILES = (
     for source in sorted((ROOT / 'assets' / 'formations').glob(pattern))
 ) + tuple(
     f'tests/assets/formations/{name}.jpg'
-    for name in ('auto_off', 'battle', 'begin', 'boss_prep', 'clear', 'home', 'loss', 'map',
+    for name in ('auto_off', 'battle', 'begin', 'boss_prep', 'chapter26_final', 'chapter27_prep',
+                 'clear', 'home', 'loss', 'map',
                  'map_retry', 'native_map', 'one', 'prep', 'progress_reward', 'rarity_cards', 'scroll',
-                 'shellshy_placed', 'stage55', 'water', 'win')
+                 'shellshy_placed', 'stage55', 'stage71_fresh', 'stage71_stream', 'water', 'win')
 )
 
 

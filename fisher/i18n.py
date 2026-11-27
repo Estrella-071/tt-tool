@@ -105,8 +105,32 @@ _TEXT = {
     '繼續推關': ('Resume stages', '攻略を再開', '스테이지 계속'),
     '已通關': ('Cleared', 'クリア', '클리어'),
     '攻略來源 ↗': ('Formation guide ↗', '攻略の出典 ↗', '공략 출처 ↗'),
+    '等待辨識關卡，檢查本章攻略缺漏': ('Waiting for the stage to check chapter guide gaps', 'ステージを認識して、この章の攻略の欠落を確認します', '스테이지 인식 후 이 장의 공략 누락 확인'),
+    '本章攻略完整': ('Guide covers this entire chapter', 'この章は全ステージの攻略があります', '이 장의 모든 스테이지 공략이 있습니다'),
+    '本章後續攻略完整': ('No further guide gaps in this chapter', 'この章の残りのステージには攻略があります', '이 장의 이후 스테이지에는 공략이 있습니다'),
+    '本章缺少攻略：': ('Missing guides in this chapter: ', 'この章で攻略がないステージ：', '이 장에 공략이 없는 스테이지: '),
+    '僅預告攻略缺漏；遊戲自動通過時不需介入。': (
+        'This forecasts guide gaps. No intervention is needed if the game clears them automatically.',
+        '攻略の欠落を予告します。ゲームが自動でクリアした場合は操作不要です。',
+        '공략 누락을 미리 안내합니다. 게임이 자동으로 클리어하면 개입할 필요가 없습니다.'),
     '依攻略重新佈陣並繼續自動戰鬥': ('Rearrange with the guide and resume auto battle', '攻略に沿って再配置し、自動戦闘を再開', '공략에 따라 재배치하고 자동 전투 재개'),
     '觀察辨識，不操作手機': ('Observe recognition without phone input', '画面を認識するだけで、端末を操作しない', '휴대전화를 조작하지 않고 인식 상태 관찰'),
+    '仿手動拖曳': ('Human-like drag', '手動に近いドラッグ', '수동처럼 드래그'),
+    '手勢座標或螢幕尺寸無效': ('Invalid gesture coordinates or screen size', 'ジェスチャーの座標または画面サイズが無効です', '제스처 좌표 또는 화면 크기가 유효하지 않습니다'),
+    '手勢時間或取樣頻率無效': ('Invalid gesture duration or sampling frequency', 'ジェスチャーの時間またはサンプリング頻度が無効です', '제스처 시간 또는 샘플링 주기가 유효하지 않습니다'),
+    '手勢路徑或時間無效': ('Invalid gesture path or duration', 'ジェスチャーの軌跡または時間が無効です', '제스처 경로 또는 시간이 유효하지 않습니다'),
+    '請只指定一種手勢取消條件': ('Specify only one gesture cancellation condition', 'ジェスチャーのキャンセル条件は 1 つだけ指定してください', '제스처 취소 조건은 하나만 지정하세요'),
+    'ADB 手勢輔助程序已停止': ('ADB input service stopped', 'ADB 入力サービスが停止しました', 'ADB 입력 서비스가 중지되었습니다'),
+    'ADB 手勢連線已中斷': ('ADB gesture connection interrupted', 'ADB ジェスチャー接続が切れました', 'ADB 제스처 연결이 끊겼습니다'),
+    'ADB 手勢輔助程序已停止；請重新連線': ('ADB input service stopped; reconnect the phone', 'ADB 入力サービスが停止しました。スマートフォンを再接続してください', 'ADB 입력 서비스가 중지되었습니다. 휴대전화를 다시 연결하세요'),
+    '手勢輔助程序校驗失敗': ('Input service integrity check failed', '入力サービスの整合性確認に失敗しました', '입력 서비스 무결성 검사에 실패했습니다'),
+    '手機上的手勢輔助程序校驗失敗': ('Phone input service integrity check failed', 'スマートフォン上の入力サービスの整合性確認に失敗しました', '휴대전화 입력 서비스 무결성 검사에 실패했습니다'),
+    '無法啟動 ADB 手勢輔助程序': ('Could not start the ADB input service', 'ADB 入力サービスを起動できません', 'ADB 입력 서비스를 시작할 수 없습니다'),
+    'ADB 手勢輸入結果未確認；已取消觸控，請重新連線': ('ADB gesture result unconfirmed; touch cancelled. Reconnect the phone.', 'ADB ジェスチャーの結果を確認できないためタッチを取り消しました。再接続してください。', 'ADB 제스처 결과를 확인할 수 없어 터치를 취소했습니다. 휴대전화를 다시 연결하세요.'),
+    '平滑拖曳，讓軌跡緩慢微幅變化，並稍微變化按下與放開位置；關閉後使用固定路徑。': (
+        'Smooth drags with slow, small path changes and slightly varied press and release positions. Turn off for a repeatable path.',
+        'なめらかにドラッグし、軌跡をゆっくり微調整します。押す位置と離す位置も少し変えます。オフにすると固定の軌跡を使います。',
+        '부드럽게 드래그하면서 경로를 천천히 조금씩 바꾸고, 누르고 놓는 위치도 약간 바꿉니다. 끄면 고정 경로를 사용합니다.'),
     '四種等級外觀視為同一塔塔；缺少攻略或無法確認佈陣時暫停。': (
         'All four tier appearances count as the same critter. Pauses when a guide is missing or the formation cannot be confirmed.',
         '4 段階の外見は同じタタとして扱います。攻略がない場合や配置を確認できない場合は一時停止します。',
@@ -473,6 +497,8 @@ _ALIASES = {
 }
 
 _PREFIXES = {
+    '無法啟動 ADB 手勢輔助程序：': ('Could not start the ADB input service: ', 'ADB 入力サービスを起動できません：', 'ADB 입력 서비스를 시작할 수 없습니다: '),
+    'ADB 手勢輸入失敗：': ('ADB gesture input failed: ', 'ADB ジェスチャー入力に失敗しました：', 'ADB 제스처 입력 실패: '),
     '找不到攻略所需塔塔：': ('Required Tatari not found: ', '攻略に必要なタタが見つかりません：', '공략에 필요한 타타를 찾을 수 없습니다: '),
     'ADB 操作結果未確認，已暫停：': ('ADB input unconfirmed; paused: ', 'ADB 操作を確認できないため一時停止：', 'ADB 조작을 확인할 수 없어 일시정지: '),
     '推關工作階段停止：': ('Main stage session stopped: ', 'メインステージ攻略を停止しました：', '메인 스테이지 세션 중지: '),
@@ -520,6 +546,20 @@ def translate(text, language='zh_TW'):
         return (f'No guide for {chapter}-{stage}; paused',
                 f'{chapter}-{stage} の攻略がないため一時停止',
                 f'{chapter}-{stage} 공략이 없어 일시정지')[index]
+
+    guide_count = re.fullmatch(r'第 (\d+) 章攻略：(\d+)/(\d+) 關', text)
+    if guide_count:
+        chapter, available, total = guide_count.groups()
+        return (f'Chapter {chapter} guide: {available}/{total} stages',
+                f'第 {chapter} 章の攻略：{available}/{total} ステージ',
+                f'{chapter}장 공략: {available}/{total} 스테이지')[index]
+
+    guide_gap = re.fullmatch(r'預計需手動處理：(\d+)-(\d+)（攻略未收錄）', text)
+    if guide_gap:
+        chapter, stage = guide_gap.groups()
+        return (f'Expected manual intervention: {chapter}-{stage} (no guide)',
+                f'手動操作が必要な見込み：{chapter}-{stage}（攻略なし）',
+                f'수동 조작 예상: {chapter}-{stage} (공략 없음)')[index]
 
     # Formatting stays outside translatable values so percentages, decimals and
     # device names are never localized by guesswork.

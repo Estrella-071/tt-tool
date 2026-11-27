@@ -22,6 +22,7 @@ PHONE_MODULES = (
     "ruins_battle_result", "ruins_chest", "ruins_diagnostics", "ruins_geometry",
     "ruins_odds", "ruins_runtime", "speed", "templates", "vision", "visual_settings",
     "formations_data", "formations_vision", "formations_controller", "formations_runtime",
+    "gestures", "gesture_transport",
 )
 
 
@@ -69,6 +70,11 @@ def copy_payload(payload, cache):
             destination = app / source.relative_to(ROOT)
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, destination)
+    for name in ('input-bridge.dex', 'manifest.json', 'README.md'):
+        source = ROOT / 'assets' / 'gestures' / name
+        destination = app / 'assets' / 'gestures' / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
     for source in ("LICENSE", "NOTICE.md", "docs/THIRD-PARTY.md"):
         destination = payload / source
         destination.parent.mkdir(parents=True, exist_ok=True)

@@ -10,10 +10,15 @@ from .adb import StreamCapture, crop_frame
 from .formations_controller import FormationsController
 from .formations_data import FormationGuide
 from .formations_vision import FormationDetector
+from .gestures import drag_path
 from .phone_runtime import PhoneRunner
 
 
 class FormationsRunner(PhoneRunner):
+    def _gesture_cancelled(self):
+        return (not self.active.is_set() or self.stop.is_set()
+                or not self.commands.empty() or not self.foreground_ready(time.perf_counter()))
+
     def _create_capture(self):
         capture = StreamCapture(self.adb, self.shape, self.settings["stream_delay_ms"] / 1000,
                                 self.settings["timing_uncertainty_ms"] / 1000, ffmpeg=self.ffmpeg)
@@ -49,9 +54,18 @@ class FormationsRunner(PhoneRunner):
         before = time.perf_counter()
         try:
             if end is not None:
-                # Give the game time to pick up a card or board unit before release.
                 placing = action.name in ("place", "stage", "relocate")
-                self.adb.swipe(start, end, 1400 if placing else 450)
+                if placing and self.controller.direct_drag:
+                    duration = self.rng.randint(520, 650) if self.settings["humanize"] else 580
+                    path = drag_path(start, end, (self.shape[1], self.shape[0]),
+                                     roster=action.name == "place",
+                                     humanize=self.settings["humanize"], rng=self.rng,
+                                     duration_ms=duration)
+                    if not self.adb.gesture(path, duration, cancel=self._gesture_cancelled):
+                        self.controller.invalidate()
+                        return False
+                else:
+                    self.adb.swipe(start, end, 1400 if placing else 450)
             else:
                 self.adb.tap(*start)
         except OSError as exc:
@@ -62,6 +76,8 @@ class FormationsRunner(PhoneRunner):
         self.action_ms = (done - before) * 1000
         self.action_point = action.point
         self.controller.commit(action, done)
+        if self.controller.direct_drag and self.settings["humanize"]:
+            self.controller.next_action_at += self.rng.uniform(-.025, .035)
         self.status = action.reason
         # Decoded frames buffered before completion cannot acknowledge the input.
         self._input_completed_at = done
@@ -106,16 +122,28 @@ class FormationsRunner(PhoneRunner):
         times = deque(maxlen=30)
         reconnect_at = 0.
         reconnects = 0
+        coverage_stage = None
+        coverage = None
+        gestures_ready = False
         try:
             guide = FormationGuide()
             detector = FormationDetector()
-            controller = self.controller = FormationsController(guide, self.settings)
+            controller = self.controller = FormationsController(guide, self.settings, direct_drag=True)
             while not self.stop.is_set():
                 self._controls(controller)
+                if (controller.direct_drag and self.active.is_set() and not self.observe_only
+                        and not gestures_ready and self.foreground_ready(time.perf_counter())):
+                    gestures_ready = self.adb.prepare_gestures(cancel=self._gesture_cancelled)
+                    if gestures_ready:
+                        # Deployment/startup must finish before the frame used for DOWN.
+                        self._input_completed_at = time.perf_counter()
+                    else:
+                        controller.invalidate()
                 frame, error = self.capture.snapshot()
                 now = time.perf_counter()
                 failure = self._stream_failure(frame, error, started, now)
                 if failure:
+                    gestures_ready = False
                     self.ready.clear()
                     controller.invalidate()
                     if not failure.retry:
@@ -181,11 +209,20 @@ class FormationsRunner(PhoneRunner):
                                     self._send_action(action, frame, box)
                     elif self.active.is_set():
                         controller.invalidate()
+                    elif self.foreground_ready(now):
+                        # Forecast guide gaps before Start and while paused, without
+                        # advancing the automation or acknowledging any input.
+                        controller.observe_stage(obs, now, read_only=True)
                 now = time.perf_counter()
                 if last_frame is not None and obs is not None and now - last_ui >= .15:
                     display_stage = (controller.battle_stage if obs.state == "BATTLE"
                                      and controller.battle_stage is not None else obs.stage)
                     stage_text = f"{display_stage[0]}-{display_stage[1]}" if display_stage else ""
+                    confirmed_stage = controller.confirmed_stage
+                    if confirmed_stage != coverage_stage:
+                        coverage = (guide.chapter_coverage(*confirmed_stage)
+                                    if confirmed_stage is not None else None)
+                        coverage_stage = confirmed_stage
                     reason = controller.reason
                     if self.active.is_set() and not self.foreground_ready(now):
                         reason = "等待遊戲恢復前景"
@@ -198,6 +235,7 @@ class FormationsRunner(PhoneRunner):
                                "reason": reason, "casts": controller.started,
                                "results": controller.completed, "active": self.active.is_set(),
                                "fps": fps, "capture_fps": self.capture.fps(now),
+                               "guide_coverage": coverage,
                                "age_ms": (now - last_frame.captured_at) * 1000,
                                "image": last_frame.image if self.preview.is_set() else None})
                     last_ui = now
