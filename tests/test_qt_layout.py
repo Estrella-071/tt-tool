@@ -2,6 +2,7 @@
 """Responsive behavior and full-device preview regressions."""
 import os
 import queue
+import time
 import unittest
 import tempfile
 import json
@@ -10,7 +11,7 @@ from unittest.mock import patch, Mock
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 from PySide6 import QtCore, QtGui, QtWidgets, QtTest
 from qt_fishing import FishingWindow, PhonePreview, traditional_text
-from fisher.adb import Device
+from fisher.adb import Device, Frame
 from fisher.project import VERSION
 from adb_app import PHONE_DEFAULTS
 import numpy as np
@@ -209,6 +210,136 @@ class QtLayoutTests(unittest.TestCase):
             self.w.start()
         runner.arm.assert_called_once_with(True)
         self.w.runner = None
+
+    def raw_preview_frame(self, color, sequence=1, age=.02):
+        image = np.full((400, 180, 3), color, dtype=np.uint8)
+        now = time.perf_counter()
+        return Frame(image, now - age, now, .001, sequence)
+
+    def raw_preview_runner(self, frame):
+        runner = Mock()
+        runner.messages = queue.SimpleQueue()
+        runner.capture = Mock()
+        runner.capture.stop.is_set.return_value = False
+        runner.capture.error = None
+        runner.settings = self.w.settings()
+        runner.stop.is_set.return_value = False
+        runner.active.is_set.return_value = False
+        runner.ready.is_set.return_value = True
+        runner.session_started.is_set.return_value = False
+        runner.preview_snapshot.return_value = frame
+        return runner
+
+    def test_main_stage_preview_advances_while_busy_worker_has_no_messages(self):
+        self.w.switch_mode('formations')
+        first = self.raw_preview_frame((0, 0, 255))
+        runner = self.raw_preview_runner(first)
+        self.w.runner = runner
+        self.w.poll()
+        self.assertTrue(runner.messages.empty())
+        self.assertEqual(self.w.preview_label.image.pixelColor(90, 200), QtGui.QColor('red'))
+        first_id = self.w.preview_label.frame_id
+        second = self.raw_preview_frame((255, 0, 0), sequence=2)
+        runner.preview_snapshot.return_value = second
+        self.w.poll()
+        self.assertEqual(self.w.preview_label.frame_id, first_id + 1)
+        self.assertEqual(self.w.preview_label.image.pixelColor(90, 200), QtGui.QColor('blue'))
+        self.w.poll()
+        self.assertEqual(self.w.preview_label.frame_id, first_id + 1)
+        runner.arm.assert_not_called()
+        runner.ready.set.assert_not_called()
+        self.w.runner = None
+
+    def test_main_stage_status_image_cannot_overwrite_newer_raw_preview(self):
+        self.w.switch_mode('formations')
+        self.w.set_language('en', persist=False)
+        frame = self.raw_preview_frame((255, 0, 0))
+        runner = self.raw_preview_runner(frame)
+        status = dict(status='自動推關中', state='主線戰鬥', reason='', casts=1, results=0,
+                      image=self.raw_preview_frame((0, 0, 255)).image, fps=2.5,
+                      capture_fps=60., age_ms=9999., recognition_at=time.perf_counter())
+        runner.messages.put(status)
+        self.w.runner = runner
+        self.w.poll()
+        self.assertEqual(self.w.preview_label.image.pixelColor(90, 200), QtGui.QColor('blue'))
+        self.assertIn('Recognition 2.5 fps', self.w.metrics.text())
+        self.assertNotIn('9999', self.w.metrics.text())
+        runner.messages.put(dict(status, recognition_at=time.perf_counter() - 1.))
+        self.w.poll()
+        self.assertIn('Recognition 0.0 fps', self.w.metrics.text())
+        self.w.runner = None
+
+    def test_main_stage_preview_rejects_disabled_stale_and_stopped_frames(self):
+        self.w.switch_mode('formations')
+        runner = self.raw_preview_runner(self.raw_preview_frame((0, 0, 255)))
+        self.w.runner = runner
+        self.w.poll()
+        self.w.preview.setChecked(False)
+        runner.preview_snapshot.reset_mock()
+        self.w.poll()
+        runner.preview_snapshot.assert_not_called()
+        self.assertTrue(self.w.preview_label.image.isNull())
+        self.w.preview.setChecked(True)
+        runner.preview_snapshot.return_value = self.raw_preview_frame((255, 0, 0), sequence=2, age=5.)
+        self.w.poll()
+        self.assertTrue(self.w.preview_label.image.isNull())
+        runner.preview_snapshot.return_value = self.raw_preview_frame((255, 0, 0), sequence=3)
+        self.w.poll()
+        self.assertFalse(self.w.preview_label.image.isNull())
+        runner.stop.is_set.return_value = True
+        self.w.poll()
+        self.assertTrue(self.w.preview_label.image.isNull())
+        runner.stop.is_set.return_value = False
+        runner.capture.stop.is_set.return_value = True
+        self.w.poll()
+        self.assertTrue(self.w.preview_label.image.isNull())
+        runner.capture.stop.is_set.return_value = False
+        runner.capture.error = 'decoder stopped'
+        self.w.poll()
+        self.assertTrue(self.w.preview_label.image.isNull())
+        self.w.runner = None
+
+    def test_main_stage_preview_sequence_reset_on_new_capture_and_session(self):
+        self.w.switch_mode('formations')
+        first = self.raw_preview_frame((0, 0, 255))
+        runner = self.raw_preview_runner(first)
+        self.w.runner = runner
+        self.w.poll()
+        runner.capture = Mock()
+        runner.capture.stop.is_set.return_value = False
+        runner.capture.error = None
+        runner.preview_snapshot.return_value = Frame(
+            self.raw_preview_frame((255, 0, 0)).image,
+            first.captured_at, first.received_at, first.duration, first.sequence)
+        self.w.poll()
+        self.assertEqual(self.w.preview_label.image.pixelColor(90, 200), QtGui.QColor('blue'))
+        replacement = self.raw_preview_runner(Frame(
+            self.raw_preview_frame((0, 255, 0)).image,
+            first.captured_at, first.received_at, first.duration, first.sequence))
+        replacement.capture = runner.capture
+        self.w.runner = replacement
+        self.w.poll()
+        self.assertEqual(self.w.preview_label.image.pixelColor(90, 200), QtGui.QColor('lime'))
+        self.w.disconnect()
+        replacement.preview_snapshot.reset_mock()
+        self.w.poll()
+        replacement.preview_snapshot.assert_not_called()
+        self.assertTrue(self.w.preview_label.image.isNull())
+
+    def test_other_activities_keep_worker_annotated_preview(self):
+        for mode in ('fishing', 'ruins'):
+            with self.subTest(mode=mode):
+                self.w.switch_mode(mode)
+                runner = self.raw_preview_runner(self.raw_preview_frame((255, 0, 0)))
+                annotated = self.raw_preview_frame((0, 0, 255)).image
+                runner.messages.put(dict(status='已暫停', state='', reason='',
+                                         casts=0, results=0, image=annotated,
+                                         fps=1., age_ms=7., capture_fps=60.))
+                self.w.runner = runner
+                self.w.poll()
+                runner.preview_snapshot.assert_not_called()
+                self.assertEqual(self.w.preview_label.image.pixelColor(90, 200), QtGui.QColor('red'))
+                self.w.runner = None
 
     def test_main_stage_settings_keep_fishing_geometry_and_enable_limits(self):
         self.w.switch_mode('formations')

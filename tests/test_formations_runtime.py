@@ -32,6 +32,84 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual((self.runner.capture.width, self.runner.capture.height), (720, 1602))
         self.assertEqual(self.runner.capture.bitrate, 6000000)
 
+    def test_preview_reads_capture_without_waiting_for_recognition_or_input(self):
+        capture = self.runner.capture
+        capture.latest = self.frame
+        capture.available.set()
+        self.assertIs(self.runner.preview_snapshot(), self.frame)
+        self.assertTrue(capture.available.is_set())
+        self.runner.controller.observe.assert_not_called()
+        self.runner.adb.prepare_gestures.assert_not_called()
+        self.runner.adb.gesture.assert_not_called()
+
+    def test_preview_rejects_disabled_stale_failed_and_closed_capture(self):
+        capture = self.runner.capture
+        for condition in ('disabled', 'stale', 'failed', 'capture_stopped', 'runner_stopped'):
+            with self.subTest(condition=condition):
+                self.runner.preview.set()
+                self.runner.stop.clear()
+                capture.stop.clear()
+                capture.error = None
+                capture.latest = self.frame
+                if condition == 'disabled':
+                    self.runner.preview.clear()
+                elif condition == 'stale':
+                    capture.latest = Frame(self.frame.image, time.perf_counter()-2,
+                                           time.perf_counter()-2, .02, 1)
+                elif condition == 'failed':
+                    capture.error = OSError('stream interrupted')
+                elif condition == 'capture_stopped':
+                    capture.stop.set()
+                else:
+                    self.runner.stop.set()
+                self.assertIsNone(self.runner.preview_snapshot())
+
+    def test_preview_discards_a_capture_replaced_during_the_read(self):
+        original = self.runner.capture
+
+        def replace_capture():
+            self.runner.capture = Mock()
+            return self.frame, None
+
+        with patch.object(original, 'peek', side_effect=replace_capture):
+            self.assertIsNone(self.runner.preview_snapshot())
+
+    def test_preview_rechecks_capture_stop_after_reading_the_frame(self):
+        capture = self.runner.capture
+
+        def stop_during_read():
+            capture.stop.set()
+            return self.frame, None
+
+        with patch.object(capture, 'peek', side_effect=stop_during_read):
+            self.assertIsNone(self.runner.preview_snapshot())
+
+    def test_recognition_processes_new_frames_above_the_old_six_fps_limit(self):
+        self.runner.active.clear()
+        self.runner.foreground_ready = lambda now: True
+        self.runner.capture = Mock()
+        self.runner.capture.width, self.runner.capture.height = 720, 1602
+        clock = [1000.]
+        sequence = 0
+
+        def snapshot():
+            nonlocal sequence
+            sequence += 1
+            clock[0] = 1000.+sequence/60
+            if sequence >= 61:
+                self.runner.stop.set()
+            return Frame(self.frame.image, clock[0], clock[0], 1/60, sequence), None
+
+        self.runner.capture.snapshot.side_effect = snapshot
+        detector = Mock()
+        detector.detect.return_value = FormationObservation(state='BATTLE', stage=(27, 9))
+        with patch('fisher.formations_runtime.FormationDetector', return_value=detector), \
+                patch('fisher.formations_runtime.time.perf_counter', side_effect=lambda: clock[0]):
+            self.runner._run()
+        self.assertGreaterEqual(detector.detect.call_count, 25)
+        self.assertLessEqual(detector.detect.call_count, 32)
+        self.runner.adb.tap.assert_not_called()
+
     def test_drag_maps_crop_and_stream_coordinates_to_physical_screen(self):
         self.assertTrue(self.runner._send_action(self.action, self.frame, (0, 0, 720, 1602)))
         self.runner.adb.swipe.assert_called_once()

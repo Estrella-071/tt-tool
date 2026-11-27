@@ -591,6 +591,55 @@ class StreamDiagnosticsTests(unittest.TestCase):
                 self.assertLessEqual(len(error.diagnostic), 820)
 
 class SessionAndCaptureTests(unittest.TestCase):
+    def test_preview_peek_preserves_frame_and_control_wakeup(self):
+        adb = Mock()
+        capture = LatestCapture(adb)
+        frame = Frame(np.zeros((120, 120, 3), np.uint8), 1., 1.1, .1, 7)
+        with capture._lock:
+            capture.latest, capture.error = frame, None
+            capture.available.set()
+        for _ in range(5):
+            shown, error = capture.peek()
+            self.assertIs(shown, frame)
+            self.assertIsNone(error)
+            self.assertTrue(capture.available.is_set())
+        consumed, error = capture.snapshot()
+        self.assertIs(consumed, frame)
+        self.assertIsNone(error)
+        self.assertFalse(capture.available.is_set())
+        self.assertIs(capture.peek()[0], frame)
+        self.assertFalse(capture.available.is_set())
+        adb.capture.assert_not_called()
+
+    def test_preview_peek_retains_stream_error_until_control_consumes_wakeup(self):
+        adb = Mock()
+        stream = StreamCapture(adb, (1000, 500))
+        frame = Frame(np.zeros((800, 360, 3), np.uint8), 1., 1.1, .1, 4)
+        failure = StreamFailure('USB disconnected', 'decoder ended')
+        for retained in (frame, None):
+            with self.subTest(retained_frame=retained is not None):
+                with stream._lock:
+                    stream.latest, stream.error = retained, failure
+                    stream.available.set()
+                for _ in range(3):
+                    shown, error = stream.peek()
+                    self.assertIs(shown, retained)
+                    self.assertIs(error, failure)
+                    self.assertTrue(stream.available.is_set())
+                consumed, error = stream.snapshot()
+                self.assertIs(consumed, retained)
+                self.assertIs(error, failure)
+                self.assertFalse(stream.available.is_set())
+        adb.capture.assert_not_called()
+
+    def test_preview_peek_of_empty_capture_does_not_create_work_or_wakeup(self):
+        adb = Mock()
+        capture = LatestCapture(adb)
+        for _ in range(5):
+            self.assertEqual(capture.peek(), (None, None))
+            self.assertFalse(capture.available.is_set())
+        adb.capture.assert_not_called()
+
     def test_pause_resume_preserves_counts_and_freezes_session_time(self):
         from fisher.controller import Controller
         from fisher.config import DEFAULTS

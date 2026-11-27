@@ -15,7 +15,7 @@ from pathlib import Path
 import cv2
 cv2.setNumThreads(min(4, max(1, cv2.getNumThreads())))
 from PySide6 import QtCore, QtGui, QtWidgets
-from fisher.adb import Adb, PHONE_DEFAULTS, validate_phone_settings
+from fisher.adb import Adb, Frame, PHONE_DEFAULTS, validate_phone_settings
 from fisher.adb_help import BRANDS, guide_for
 from fisher.config import DATA_ROOT
 from fisher.phone_runtime import PhoneRunner
@@ -247,6 +247,12 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.ui_preferences = {}
         self.selected_device = None
         self.guide_coverage = None
+        self._preview_runner = None
+        self._preview_capture = None
+        self._preview_token = None
+        self._preview_captured_at = None
+        self._worker_metrics = {}
+        self._metrics_updated_at = 0.
         try:
             if self.settings_path.exists():self.saved.update(validate_phone_settings(json.loads(self.settings_path.read_text(encoding='utf-8'))))
         except (OSError,ValueError,TypeError):pass
@@ -513,6 +519,7 @@ class FishingWindow(QtWidgets.QMainWindow):
         if mode not in ('fishing', 'ruins', 'formations') or mode==self.mode or self.busy:return
         connected=self.runner is not None
         if connected:self.runner.close();self.runner=None;self.set_connected(False)
+        self.reset_formation_preview()
         self.guide_coverage = None
         self.pending_start=False;self.mode=mode;self.apply_mode();self.cast_count.setText('—');self.result_count.setText('—')
         self.save_ui_preference('activity', mode)
@@ -772,19 +779,93 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.set_connected(False);self.set_text(self.headline,'已中斷連線')
         self.update_guide_coverage(None, clear=True)
     def clear_preview(self, message):
+        self.reset_formation_preview()
         self.preview_message = message
         for preview in (self.preview_label, self.zoom_preview):
             if preview is not None:
                 preview.clear()
                 preview.setText(self.tr(message))
 
+    def reset_formation_preview(self):
+        self._preview_runner = None
+        self._preview_capture = None
+        self._preview_token = None
+        self._preview_captured_at = None
+        self._metrics_updated_at = 0.
+
+    def show_preview_image(self, image):
+        self.frame = image
+        copied = QtGui.QImage(image.data, image.shape[1], image.shape[0], image.strides[0],
+                              QtGui.QImage.Format.Format_BGR888).copy()
+        self.preview_label.setImage(copied)
+        if self.zoom_preview:
+            self.zoom_preview.setImage(copied)
+
+    def poll_formation_preview(self):
+        """Paint the latest raw frame without waiting for recognition or input."""
+        runner = self.runner
+        if self.mode != 'formations' or runner is None or not self.preview.isChecked():
+            return
+        capture = runner.capture
+        if runner is not self._preview_runner or capture is not self._preview_capture:
+            self.clear_preview('等待手機畫面')
+            self._preview_runner = runner
+            self._preview_capture = capture
+            self._worker_metrics = {}
+        frame = runner.preview_snapshot()
+        if runner is not self.runner or capture is not runner.capture:
+            return
+        now = time.perf_counter()
+        if (not isinstance(frame, Frame) or runner.stop.is_set()
+                or capture.stop.is_set() or capture.error is not None
+                or now - frame.captured_at > runner.settings['max_frame_age']):
+            if not self.preview_label.image.isNull():
+                self.clear_preview('等待手機畫面')
+            self.update_metrics()
+            return
+        token = (frame.sequence, frame.received_at)
+        if token != self._preview_token:
+            self.show_preview_image(frame.image)
+            self._preview_token = token
+            self._preview_captured_at = frame.captured_at
+        self.update_metrics()
+
+    def update_metrics(self, latest=None):
+        if latest is not None:
+            self._worker_metrics = {
+                key: latest.get(key, 0.)
+                for key in ('capture_fps', 'fps', 'age_ms', 'recognition_at')
+            }
+        now = time.perf_counter()
+        if self.mode == 'formations' and latest is None and now - self._metrics_updated_at < .1:
+            return
+        self._metrics_updated_at = now
+        metrics = self._worker_metrics
+        capture_fps = metrics.get('capture_fps', 0.)
+        recognition_fps = metrics.get('fps', 0.)
+        age_ms = metrics.get('age_ms', 0.)
+        if self.mode == 'formations':
+            recognition_at = metrics.get('recognition_at')
+            if recognition_at and now - recognition_at > .5:
+                recognition_fps = 0.
+            if self.preview.isChecked():
+                if self._preview_captured_at is not None:
+                    age_ms = max(0., (now - self._preview_captured_at) * 1000)
+                else:
+                    capture_fps = 0.
+        times = self.preview_label.paint_times
+        preview_fps = ((len(times) - 1) / (times[-1] - times[0])
+                       if len(times) > 1 and times[-1] > times[0] and now - times[-1] < .5 else 0.)
+        self.set_text(self.metrics,
+                      f'擷取 {capture_fps:.1f} fps  ·  辨識 {recognition_fps:.1f} fps  ·  '
+                      f'預覽 {preview_fps:.1f} fps  ·  畫面年齡 {age_ms:.0f} ms')
+
     def toggle_preview(self,checked):
         if self.runner:
             if checked:self.runner.preview.set()
             else:self.runner.preview.clear()
         if not checked:
-            self.preview_message='預覽已關閉';self.preview_label.clear();self.preview_label.setText(self.tr(self.preview_message))
-            if self.zoom_preview:self.zoom_preview.clear();self.zoom_preview.setText(self.tr(self.preview_message))
+            self.clear_preview('預覽已關閉')
     def open_preview(self):
         if self.preview_label.image.isNull():return
         if self.zoom_dialog:
@@ -959,6 +1040,7 @@ class FishingWindow(QtWidgets.QMainWindow):
                 except (OSError, ValueError) as exc:self.show_connection_failure(str(exc))
         self.update_action_buttons()
         if not self.runner:return
+        self.poll_formation_preview()
         latest=None
         while not self.runner.messages.empty():latest=self.runner.messages.get_nowait()
         if not latest:return
@@ -974,12 +1056,9 @@ class FishingWindow(QtWidgets.QMainWindow):
         if self.mode == 'formations':
             self.update_guide_coverage(latest.get('guide_coverage'))
         self.show_status(latest['status'],latest['state'],latest['reason'])
-        if latest['image'] is not None and self.preview.isChecked():
-            img=latest['image'];self.frame=img;qimg=QtGui.QImage(img.data,img.shape[1],img.shape[0],img.strides[0],QtGui.QImage.Format.Format_BGR888).copy()
-            self.preview_label.setImage(qimg)
-            if self.zoom_preview:self.zoom_preview.setImage(qimg)
-        t=self.preview_label.paint_times;fps=(len(t)-1)/(t[-1]-t[0]) if len(t)>1 and t[-1]>t[0] and time.perf_counter()-t[-1]<.5 else 0
-        self.set_text(self.metrics,f"擷取 {latest.get('capture_fps',0):.1f} fps  ·  辨識 {latest['fps']:.1f} fps  ·  預覽 {fps:.1f} fps  ·  畫面年齡 {latest['age_ms']:.0f} ms")
+        if self.mode != 'formations' and latest['image'] is not None and self.preview.isChecked():
+            self.show_preview_image(latest['image'])
+        self.update_metrics(latest)
         self.cast_count.setText(str(latest['casts']));self.result_count.setText(str(latest['results']))
     def toggle_maximize(self):
         # Translucent frameless windows do not reliably report Windows' native

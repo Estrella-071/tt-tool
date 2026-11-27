@@ -16,6 +16,22 @@ from .phone_runtime import PhoneRunner
 
 
 class FormationsRunner(PhoneRunner):
+    def preview_snapshot(self):
+        """Read the newest decoded image independently of recognition or input.
+
+        Images are immutable; the UI copies outside the capture lock. This read
+        does not consume the control worker's notification or observe the game.
+        """
+        capture = self.capture
+        if self.stop.is_set() or not self.preview.is_set() or capture.stop.is_set():
+            return None
+        frame, error = capture.peek()
+        if (capture is not self.capture or self.stop.is_set() or not self.preview.is_set()
+                or capture.stop.is_set() or error is not None or frame is None
+                or time.perf_counter()-frame.captured_at > self.settings['max_frame_age']):
+            return None
+        return frame
+
     def _gesture_cancelled(self):
         return (not self.active.is_set() or self.stop.is_set()
                 or not self.commands.empty() or not self.foreground_ready(time.perf_counter()))
@@ -127,7 +143,10 @@ class FormationsRunner(PhoneRunner):
         last_frame = None
         obs = None
         started = time.perf_counter()
-        last_ui = last_scan = 0.
+        last_ui = 0.
+        next_scan_at = 0.
+        recognition_at = 0.
+        scan_interval = 1/30
         times = deque(maxlen=30)
         reconnect_at = 0.
         reconnects = 0
@@ -182,12 +201,17 @@ class FormationsRunner(PhoneRunner):
                     started = time.perf_counter()
                     reconnect_at = started + min(2 ** min(reconnects, 3), 8)
                     continue
-                if (frame is not None and frame.sequence != sequence and now - last_scan >= .15
+                if (frame is not None and frame.sequence != sequence and now >= next_scan_at
                         and now - frame.captured_at <= self.settings["max_frame_age"]
                         and (not self.active.is_set()
                              or frame.captured_at > self._input_completed_at + .20)):
                     sequence = frame.sequence
                     scan_started = now
+                    # Follow a 30 Hz deadline, counting detection time in the
+                    # budget. Missed jobs are discarded rather than queued.
+                    next_scan_at += scan_interval
+                    if next_scan_at <= scan_started:
+                        next_scan_at = scan_started + scan_interval
                     if tuple(frame.image.shape[:2]) != (self.capture.height, self.capture.width):
                         raise OSError("手機方向或解析度改變，請重新連線")
                     raw, box = crop_frame(frame.image, self.settings["crop"])
@@ -205,9 +229,7 @@ class FormationsRunner(PhoneRunner):
                         obs = SimpleNamespace(**values)
                     now = time.perf_counter()
                     last_frame = frame
-                    # Detection itself counts towards the scan interval. Waiting
-                    # another full interval after a slow scan adds idle time.
-                    last_scan = scan_started
+                    recognition_at = now
                     reconnects = 0
                     times.append(frame.received_at)
                     active_message = "觀察測試中 · 不點擊" if self.observe_only else "自動推關中"
@@ -253,6 +275,7 @@ class FormationsRunner(PhoneRunner):
                                "reason": reason, "casts": controller.started,
                                "results": controller.completed, "active": self.active.is_set(),
                                "fps": fps, "capture_fps": self.capture.fps(now),
+                               "recognition_at": recognition_at,
                                "guide_coverage": coverage,
                                "age_ms": (now - last_frame.captured_at) * 1000,
                                "image": last_frame.image if self.preview.is_set() else None})

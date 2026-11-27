@@ -222,6 +222,11 @@ class LatestCapture:
             self.available.clear()
             return self.latest, self.error
 
+    def peek(self):
+        """Read the slot without consuming the control worker's notification."""
+        with self._lock:
+            return self.latest, self.error
+
     def _run(self):
         sequence = 0
         while not self.stop.is_set():
