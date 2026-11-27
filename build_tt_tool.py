@@ -21,7 +21,7 @@ PHONE_MODULES = (
     "project", "ruins", "updater",
     "ruins_battle_result", "ruins_chest", "ruins_diagnostics", "ruins_geometry",
     "ruins_odds", "ruins_runtime", "speed", "templates", "vision", "visual_settings",
-    "formations_data", "formations_vision", "formations_controller", "formations_runtime",
+    "formations_data", "formations_vision", "formations_controller", "formations_runtime", "formations_widgets",
     "gestures", "gesture_transport",
 )
 

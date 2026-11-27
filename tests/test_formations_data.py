@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Regression checks for exact guide coverage and evolution-family mapping."""
 import unittest
+from pathlib import Path
 
 from fisher.formations_data import FormationGuide
 from tools.import_formations import compile_guide
@@ -98,6 +99,74 @@ class FormationGuideTests(unittest.TestCase):
             self.assertEqual(len(set(formation.families)), len(formation.cells))
             self.assertLessEqual(len(formation.cells), 15)
             self.assertTrue(formation.url.startswith('https://discord.com/channels/'))
+            for _, _, form in formation.forms:
+                self.assertIsNotNone(self.guide.form_details(form))
+
+    def test_exact_guide_forms_compare_with_observed_tiers(self):
+        details = self.guide.formation_details(27, 5, observed_forms={
+            'zappur': 'zappur', 'manteeny': 'serrabloom', 'frugling': 'frugantuan'})
+        self.assertEqual(details['stage'], [27, 5])
+        self.assertEqual(details['source_id'], self.guide.get(27, 5).source_id)
+        self.assertEqual(details['comparison'], dict(
+            known=3, unknown=12, lower_tier=1, higher_tier=1, same_tier=1))
+        cells = {cell['family']: cell for row in details['grid'] for cell in row if cell}
+        self.assertEqual((cells['zappur']['guide_form'], cells['zappur']['guide_tier']),
+                         ('blitzmane', 3))
+        self.assertEqual(cells['zappur']['tier_relation'], 'lower')
+        self.assertEqual(cells['frugling']['tier_relation'], 'higher')
+        self.assertEqual(cells['manteeny']['tier_relation'], 'same')
+        self.assertTrue(Path(cells['zappur']['guide_icon_path']).is_file())
+
+    def test_unobserved_forms_remain_unknown_and_empty_guide_cells_stay_empty(self):
+        details = self.guide.formation_details(27, 5)
+        self.assertEqual(details['comparison']['unknown'], 15)
+        self.assertEqual(sum(cell is None for row in details['grid'] for cell in row), 10)
+        self.assertTrue(all(cell['owned_form'] is None and cell['owned_tier'] is None
+                            and cell['tier_relation'] == 'unknown' and cell['verified'] is None
+                            for row in details['grid'] for cell in row if cell))
+        self.assertNotIn('missing', details['comparison'])
+
+    def test_glitter_and_normal_variants_preserve_exact_art_but_share_tier(self):
+        details = self.guide.formation_details(13, 10, observed_forms={'voltfawn': 'sparkdoe'})
+        cell = next(cell for row in details['grid'] for cell in row
+                    if cell and cell['family'] == 'voltfawn')
+        self.assertEqual(cell['guide_form'], 'sparkdoe:glitter')
+        self.assertTrue(cell['guide_glitter'])
+        self.assertFalse(cell['owned_glitter'])
+        self.assertEqual(cell['tier_relation'], 'same')
+        glitter = self.guide.form_details('tideon:glitter')
+        normal = self.guide.form_details('tideon')
+        self.assertEqual((glitter['family'], glitter['tier']), (normal['family'], normal['tier']))
+        self.assertNotEqual(glitter['icon_path'], normal['icon_path'])
+
+    def test_verified_positions_and_applied_stage_are_supplied_evidence(self):
+        details = self.guide.formation_details(
+            27, 5, verified_placements={'zappur': {'row': 3, 'column': 0, 'form': 'blitzmane'},
+                                       'frostnip': {'row': 0, 'column': 0, 'form': 'frostnip'}},
+            applied_stage=(27, 1))
+        cells = {cell['family']: cell for row in details['grid'] for cell in row if cell}
+        self.assertEqual(details['applied_stage'], [27, 1])
+        self.assertTrue(cells['zappur']['verified'])
+        self.assertFalse(cells['frostnip']['verified'])
+        self.assertEqual(cells['frostnip']['actual_cell'], [0, 0])
+        self.assertEqual(cells['zappur']['owned_form'], 'blitzmane')
+
+    def test_mismatched_family_observations_do_not_replace_required_units(self):
+        details = self.guide.formation_details(27, 5, observed_forms={'zappur': 'tideon'})
+        cell = next(cell for row in details['grid'] for cell in row
+                    if cell and cell['family'] == 'zappur')
+        self.assertIsNone(cell['owned_form'])
+        self.assertEqual(cell['tier_relation'], 'unknown')
+        missing = self.guide.formation_details(77, 1)
+        self.assertFalse(missing['available'])
+        self.assertTrue(all(cell is None for row in missing['grid'] for cell in row))
+
+    def test_family_metadata_includes_all_available_tiers(self):
+        family = self.guide.family_details('droppit')
+        self.assertEqual({form['tier'] for form in family['forms']}, {1, 2, 3, 4})
+        self.assertTrue(family['glitter_forms'])
+        self.assertIsNone(self.guide.form_details('not-a-form'))
+        self.assertIsNone(self.guide.family_details('not-a-family'))
 
 
 class FormationImportTests(unittest.TestCase):

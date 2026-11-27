@@ -92,6 +92,8 @@ class FormationDetector:
                                          cv2.IMREAD_GRAYSCALE) > 0
         self.sift = cv2.SIFT_create(nfeatures=350, contrastThreshold=.025,
                                     edgeThreshold=12)
+        self.placement_sift = cv2.SIFT_create(nfeatures=700, contrastThreshold=.025,
+                                              edgeThreshold=12)
         self.matcher = cv2.BFMatcher(cv2.NORM_L2)
         self.references = []
         self.card_cache = []
@@ -251,7 +253,8 @@ class FormationDetector:
             score = count + min(1., count/len(good))
             previous = candidates.get(unit['family'])
             if previous is None or score > previous[0]:
-                candidates[unit['family']] = (score, unit['form'], count)
+                form = unit['form'] + (':glitter' if unit['glitter'] else '')
+                candidates[unit['family']] = (score, form, count)
         ranked = sorted(candidates.items(), key=lambda v: v[1][0], reverse=True)
         if not ranked:
             return None, None, 0.
@@ -278,34 +281,43 @@ class FormationDetector:
         x1, x2 = max(0, round(center_x-95)), min(720, round(center_x+95))
         y1, y2 = max(0, round(center_y-120)), min(1600, round(center_y+70))
         gray = cv2.cvtColor(scaled[y1:y2, x1:x2], cv2.COLOR_BGR2GRAY)
-        keypoints, descriptors = self.sift.detectAndCompute(gray, None)
-        if descriptors is None or len(keypoints) < 6:
+
+        def matches(sift):
+            keypoints, descriptors = sift.detectAndCompute(gray, None)
+            if descriptors is None or len(keypoints) < 6:
+                return False
+            for unit, source_points, source_descriptors in self.references:
+                if unit['family'] != family:
+                    continue
+                pairs = self.matcher.knnMatch(source_descriptors, descriptors, k=2)
+                good = [m for pair in pairs if len(pair) == 2
+                        for m, n in [pair] if m.distance < .73*n.distance]
+                if len(good) < 6:
+                    continue
+                source = np.float32([source_points[m.queryIdx].pt for m in good])
+                target = np.float32([keypoints[m.trainIdx].pt for m in good])
+                transform, inliers = cv2.estimateAffinePartial2D(
+                    source, target, method=cv2.RANSAC, ransacReprojThreshold=3.)
+                if transform is None or inliers is None or int(inliers.sum()) < 6:
+                    continue
+                scale = float(np.hypot(transform[0, 0], transform[0, 1]))
+                angle = abs(float(np.degrees(np.arctan2(transform[1, 0], transform[0, 0]))))
+                reference_center = transform @ np.array((100., 120., 1.))
+                observed_x, observed_y = reference_center + (x1, y1)
+                # First-tier critters can occupy less than half the sprite area of
+                # evolved forms (Shellshy is ~0.28 px per catalog px at 720 width).
+                if (.18 <= scale <= 1.1 and angle <= 20
+                        and abs(observed_x-center_x) < 39
+                        and abs(observed_y-center_y) < 42):
+                    return True
             return False
-        for unit, source_points, source_descriptors in self.references:
-            if unit['family'] != family:
-                continue
-            pairs = self.matcher.knnMatch(source_descriptors, descriptors, k=2)
-            good = [m for pair in pairs if len(pair) == 2
-                    for m, n in [pair] if m.distance < .73*n.distance]
-            if len(good) < 6:
-                continue
-            source = np.float32([source_points[m.queryIdx].pt for m in good])
-            target = np.float32([keypoints[m.trainIdx].pt for m in good])
-            transform, inliers = cv2.estimateAffinePartial2D(
-                source, target, method=cv2.RANSAC, ransacReprojThreshold=3.)
-            if transform is None or inliers is None or int(inliers.sum()) < 6:
-                continue
-            scale = float(np.hypot(transform[0, 0], transform[0, 1]))
-            angle = abs(float(np.degrees(np.arctan2(transform[1, 0], transform[0, 0]))))
-            reference_center = transform @ np.array((100., 120., 1.))
-            observed_x, observed_y = reference_center + (x1, y1)
-            # First-tier critters can occupy less than half the sprite area of
-            # evolved forms (Shellshy is ~0.28 px per catalog px at 720 width).
-            if (.18 <= scale <= 1.1 and angle <= 20
-                    and abs(observed_x-center_x) < 39
-                    and abs(observed_y-center_y) < 42):
-                return True
-        return False
+
+        if matches(self.sift):
+            return True
+        # Neighbours can consume the first 350 features and hide a small unit's
+        # matches after stream compression. Retry this ROI with a larger budget;
+        # the correspondence, transform and grid-cell requirements stay intact.
+        return matches(self.placement_sift)
 
     def _roster(self, image, *, recognize_equipped=True):
         # Closed black card outlines survive both a light and a dim equipped face.

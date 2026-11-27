@@ -45,6 +45,15 @@ class FormationGuide:
                              for entry in data['catalog'])
         self.families = {entry['family']: entry for entry in data['families']}
         self._forms = {entry['form']: entry['family'] for entry in self.catalog}
+        self._form_metadata = {}
+        for entry in self.catalog:
+            form = entry['form'] + (':glitter' if entry['glitter'] else '')
+            self._form_metadata[form] = {
+                'form': form, 'family': entry['family'], 'name': entry['name'],
+                'tier': entry['tier'], 'glitter': entry['glitter'],
+                'element': entry['element'], 'role': entry['role'],
+                'icon_path': str(entry['path']),
+            }
         self._stages = {}
         self.formations = []
         for record in data['formations']:
@@ -82,6 +91,90 @@ class FormationGuide:
     def family_for(self, form):
         """Treat every evolution and Glitter artwork as the same Tatari family."""
         return self._forms[form.split(':', 1)[0]]
+
+    def form_details(self, form):
+        """Return catalog metadata for an exact form, including :glitter variants."""
+        metadata = self._form_metadata.get(form)
+        return dict(metadata) if metadata is not None else None
+
+    def family_details(self, family):
+        metadata = self.families.get(family)
+        if metadata is None:
+            return None
+        return {
+            'family': family, 'name': metadata['name'],
+            'forms': [self.form_details(form) for form in metadata['forms']],
+            'glitter_forms': [dict(form) for form in self._form_metadata.values()
+                              if form['family'] == family and form['glitter']],
+        }
+
+    def formation_details(self, chapter, stage, observed_forms=None,
+                          verified_placements=None, applied_stage=None):
+        """Compare a guide board with observed forms, keeping unseen units unknown.
+
+        A lower observed tier describes a catalog difference, not a predicted
+        loss. Placement records are supplied evidence; their currentness is the
+        caller's responsibility and is separate from the guide's source board.
+        """
+        formation = self.get(chapter, stage)
+        observed_forms = observed_forms or {}
+        verified_placements = verified_placements or {}
+        grid = [[None for _ in range(5)] for _ in range(5)]
+        comparison = dict(known=0, unknown=0, lower_tier=0, higher_tier=0, same_tier=0)
+        if formation is not None:
+            for row, column, form in formation.forms:
+                guide = self.form_details(form)
+                family = guide['family']
+                placement = verified_placements.get(family)
+                actual_cell = None
+                if isinstance(placement, dict):
+                    actual_row, actual_column = placement.get('row'), placement.get('column')
+                    if (all(isinstance(value, int) and not isinstance(value, bool)
+                            for value in (actual_row, actual_column))
+                            and 0 <= actual_row < 5 and 0 <= actual_column < 5):
+                        actual_cell = [actual_row, actual_column]
+                actual = self.form_details(observed_forms.get(family))
+                if actual is None and isinstance(placement, dict):
+                    actual = self.form_details(placement.get('form'))
+                if actual is not None and actual['family'] != family:
+                    actual = None
+                tier_relation = 'unknown'
+                if actual is None:
+                    comparison['unknown'] += 1
+                else:
+                    comparison['known'] += 1
+                    if actual['tier'] < guide['tier']:
+                        tier_relation = 'lower'
+                    elif actual['tier'] > guide['tier']:
+                        tier_relation = 'higher'
+                    else:
+                        tier_relation = 'same'
+                    comparison[tier_relation + '_tier'] += 1
+                grid[row][column] = {
+                    'row': row, 'column': column, 'family': family,
+                    'guide_form': guide['form'], 'guide_name': guide['name'],
+                    'guide_tier': guide['tier'], 'guide_glitter': guide['glitter'],
+                    'guide_icon_path': guide['icon_path'],
+                    'owned_form': actual['form'] if actual is not None else None,
+                    'owned_name': actual['name'] if actual is not None else None,
+                    'owned_tier': actual['tier'] if actual is not None else None,
+                    'owned_glitter': actual['glitter'] if actual is not None else None,
+                    'owned_icon_path': actual['icon_path'] if actual is not None else None,
+                    'tier_relation': tier_relation,
+                    'verified': actual_cell == [row, column] if placement is not None else None,
+                    'actual_cell': actual_cell,
+                }
+        return {
+            'stage': [chapter, stage], 'available': formation is not None,
+            'source_url': formation.url if formation is not None else None,
+            'source_id': formation.source_id if formation is not None else None,
+            'level': formation.level if formation is not None else None,
+            'notes': formation.notes if formation is not None else '',
+            'needs_review': formation.needs_review if formation is not None else False,
+            'grid': grid, 'comparison': comparison,
+            'applied_stage': list(applied_stage) if applied_stage is not None else None,
+            'alternatives': [],
+        }
 
     def chapter_coverage(self, chapter, stage=1):
         """Describe exact guide gaps and the next gap at or after this stage.

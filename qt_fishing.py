@@ -25,6 +25,7 @@ from fisher.maintenance import Maintenance
 from fisher.ruins import RuinsController
 from fisher.ruins_runtime import RuinsRunner
 from fisher.formations_runtime import FormationsRunner
+from fisher.formations_widgets import FormationPopup, FormationStats
 from fisher.visual_settings import VisualSettingsDialog
 
 APP_USER_MODEL_ID = 'Estrella071.tt-tool'
@@ -45,6 +46,7 @@ QLabel#sectionTitle {font-size:15px; font-weight:700; color:#51485f; background:
 QLabel#controlTitle {font-family:"Noto Serif TC"; font-size:32px; font-weight:700; color:#302b40; background:transparent;}
 QLabel#controlSubtitle {font-size:15px; color:#625a70; background:transparent;}
 QLabel#statValue {font-family:"Noto Serif TC"; font-size:32px; font-weight:700; color:#514365; background:transparent;}
+QLabel#formationStatValue {font-family:"Noto Serif TC"; font-size:32px; font-weight:700; color:#514365; background:transparent;}
 QLabel#muted {color:#787386; font-size:12px; background:transparent;}
 QLabel#appVersion {font-size:12px; font-weight:600; color:#635875;}
 QLabel#brand {font-family:"Noto Serif TC"; font-size:27px; font-weight:800; color:#302b40; background:transparent;}
@@ -53,6 +55,8 @@ QPushButton {background:#edeaf2; color:#423b54; border:0; border-radius:16px; pa
 QPushButton:focus {border:2px solid #8c79ad;}
 QPushButton:disabled {background:#efedf1; color:#aaa5b2;}
 QPushButton#modeSelected {background:#5f4e87; color:#ffffff;}
+QPushButton[activityMode="true"] {padding:10px 6px; font-size:12px; min-width:0;}
+QPushButton#formationInfo {padding:0; min-height:0; border-radius:18px; font-size:19px; color:#6b5d91; background:#e4deed;}
 QPushButton#primary,QPushButton#fishingPrimary {background:#5f4e87; color:#ffffff;}
 QPushButton#primary:disabled,QPushButton#fishingPrimary:disabled {background:#dedbe2; color:#aaa5b2;}
 QPushButton#fishingPrimary,QPushButton#fishingSecondary {min-height:34px;}
@@ -247,6 +251,10 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.ui_preferences = {}
         self.selected_device = None
         self.guide_coverage = None
+        self.formation_details = None
+        self.session_stats = None
+        self.formation_dialog = None
+        self.formation_board = None
         self._preview_runner = None
         self._preview_capture = None
         self._preview_token = None
@@ -321,22 +329,36 @@ class FishingWindow(QtWidgets.QMainWindow):
         mode_line=QtWidgets.QGridLayout();mode_line.setSpacing(8)
         self.fishing_mode=self.button('釣魚',lambda:self.switch_mode('fishing'));self.ruins_mode=self.button('遺跡探險',lambda:self.switch_mode('ruins'))
         self.formations_mode = self.button('主線推關', lambda: self.switch_mode('formations'))
-        mode_line.addWidget(self.fishing_mode, 0, 0)
-        mode_line.addWidget(self.ruins_mode, 0, 1)
-        mode_line.addWidget(self.formations_mode, 1, 0, 1, 2)
-        mode_line.setColumnStretch(0, 1);mode_line.setColumnStretch(1, 1);outer.addLayout(mode_line)
-        self.title_spacer=QtWidgets.QSpacerItem(0,30,QtWidgets.QSizePolicy.Policy.Minimum,QtWidgets.QSizePolicy.Policy.Fixed);outer.addItem(self.title_spacer);self.control_title=self.label('釣魚控制','controlTitle');outer.addWidget(self.control_title)
+        for column, button in enumerate((self.fishing_mode, self.ruins_mode, self.formations_mode)):
+            button.setProperty('activityMode', True)
+            button.setMinimumWidth(0)
+            mode_line.addWidget(button, 0, column)
+            mode_line.setColumnStretch(column, 1)
+        outer.addLayout(mode_line)
+        self.title_spacer=QtWidgets.QSpacerItem(0,30,QtWidgets.QSizePolicy.Policy.Minimum,QtWidgets.QSizePolicy.Policy.Fixed);outer.addItem(self.title_spacer)
+        title_line = QtWidgets.QHBoxLayout()
+        self.control_title=self.label('釣魚控制','controlTitle')
+        title_line.addWidget(self.control_title, 1)
+        self.formation_info = self.button('i', self.open_formation_details, 'formationInfo')
+        self.formation_info.setFixedSize(36, 36)
+        title_line.addWidget(self.formation_info)
+        outer.addLayout(title_line)
         self.mode_summary=self.label('','controlSubtitle');outer.addWidget(self.mode_summary)
         self.guide_forecast = self.label('', 'sectionTitle')
         self.guide_forecast.setTextInteractionFlags(
             QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
         outer.addWidget(self.guide_forecast)
+        self.update_mode_summary()
+        self.controls_group = QtWidgets.QWidget()
+        controls = QtWidgets.QHBoxLayout(self.controls_group)
+        controls.setContentsMargins(0, 20, 0, 12)
+        controls.setSpacing(12)
+        self.start_btn=self.button('開始釣魚',self.toggle_fishing,'fishingPrimary');self.pause_btn=self.button('結束  Esc',self.end,'fishingSecondary');controls.addWidget(self.start_btn,2);controls.addWidget(self.pause_btn,1);outer.addWidget(self.controls_group)
+        self.advanced_toggle=self.button('設定  ↗',self.open_settings);self.advanced_toggle.setFixedWidth(160);self.advanced_toggle.setToolTip(self.tr('調整畫面、操作位置與活動設定'));outer.addWidget(self.advanced_toggle,0,QtCore.Qt.AlignmentFlag.AlignLeft)
+        self.formation_stats = FormationStats(self.tr)
+        outer.addWidget(self.formation_stats)
         self.formations_source = self.button('攻略來源 ↗', self.open_formations_source)
         self.formations_source.setToolTip('Critter Formations · critterformations.com')
-        self.update_mode_summary()
-        outer.addSpacing(20);controls=QtWidgets.QHBoxLayout();controls.setSpacing(12);self.start_btn=self.button('開始釣魚',self.toggle_fishing,'fishingPrimary');self.pause_btn=self.button('結束  Esc',self.end,'fishingSecondary');controls.addWidget(self.start_btn,2);controls.addWidget(self.pause_btn,1);outer.addLayout(controls)
-        outer.addSpacing(12)
-        self.advanced_toggle=self.button('設定  ↗',self.open_settings);self.advanced_toggle.setFixedWidth(160);self.advanced_toggle.setToolTip(self.tr('調整畫面、操作位置與活動設定'));outer.addWidget(self.advanced_toggle,0,QtCore.Qt.AlignmentFlag.AlignLeft)
         self.stats=QtWidgets.QWidget();stats=QtWidgets.QHBoxLayout(self.stats);stats.setContentsMargins(0,16,0,0);stats.setSpacing(12)
         self.stat_titles=[]
         for title,attr in [('下鉤','cast_count'),('結算','result_count')]:
@@ -357,7 +379,7 @@ class FishingWindow(QtWidgets.QMainWindow):
         foot.addWidget(self.maintenance_button)
         self.language_button=self.button(dict(LANGUAGE_OPTIONS)[self.language],self.show_language_menu);self.language_button.setToolTip(self.tr('語言'));foot.addWidget(self.language_button)
         foot.addWidget(ResizeHandle());page.addLayout(foot)
-        QtGui.QShortcut(QtGui.QKeySequence('Escape'),self,activated=self.end)
+        self.end_shortcut = QtGui.QShortcut(QtGui.QKeySequence('Escape'), self, activated=self.end)
         self.space_shortcut=QtGui.QShortcut(QtGui.QKeySequence('Space'),self,activated=self.toggle_fishing)
         self.space_shortcut.setAutoRepeat(False)
         QtWidgets.QApplication.instance().focusChanged.connect(self.update_space_shortcut)
@@ -434,6 +456,7 @@ class FishingWindow(QtWidgets.QMainWindow):
             if widget is self.language_button:continue
             source=widget.property('i18n_source')
             if isinstance(source,str):widget.setText(self.tr(source))
+        self.fit_activity_modes()
         self.fit_title_bar()
         self.language_button.setText(dict(LANGUAGE_OPTIONS)[self.language]);self.language_button.setToolTip(self.tr('語言'))
         self.maintenance_button.setToolTip(f"{self.tr('工具維護')} · v{self.maintenance.version}")
@@ -446,7 +469,18 @@ class FishingWindow(QtWidgets.QMainWindow):
             name={'minimize':'最小化','maximize':'最大化或還原','close':'關閉視窗'}[button.kind]
             button.setAccessibleName(self.tr(name));button.setToolTip(self.tr(name))
         self.update_mode_summary();self.update_action_buttons()
+        self.formation_stats.retranslate()
+        info_label = self.tr('查看攻略陣型與持有型態')
+        self.formation_info.setToolTip(info_label)
+        self.formation_info.setAccessibleName(info_label)
+        if self.formation_board is not None:
+            self.formation_board.retranslate()
         if self._last_messages is not None:self.show_status(*self._last_messages)
+
+    def fit_activity_modes(self):
+        for button in (self.fishing_mode, self.ruins_mode, self.formations_mode):
+            button.ensurePolished()
+            button.setMinimumWidth(button.fontMetrics().horizontalAdvance(button.text()) + 12)
     def update_mode_summary(self):
         self.guide_forecast.setVisible(self.mode == 'formations')
         if self.mode == 'formations':
@@ -510,7 +544,16 @@ class FishingWindow(QtWidgets.QMainWindow):
                              ('formations', self.formations_mode)):
             button.setObjectName('modeSelected' if self.mode == name else '')
             button.style().unpolish(button);button.style().polish(button)
+        self.fit_activity_modes()
         self.formations_source.setVisible(formations)
+        self.formation_stats.setVisible(formations)
+        self.formation_info.setVisible(formations)
+        self.stats.setVisible(not formations)
+        self.advanced_toggle.setVisible(True)
+        self.control_title.setVisible(True)
+        self.title_spacer.changeSize(0, 12 if self.height() < 760 else 30,
+                                    QtWidgets.QSizePolicy.Policy.Minimum, QtWidgets.QSizePolicy.Policy.Fixed)
+        self.right_scroll.widget().layout().invalidate()
         self.set_text(self.stat_titles[0], '已開始' if ruins or formations else '下鉤')
         self.set_text(self.stat_titles[1], '已通關' if formations else '已完成' if ruins else '結算')
         self.update_mode_summary();self.update_action_buttons()
@@ -518,9 +561,13 @@ class FishingWindow(QtWidgets.QMainWindow):
     def switch_mode(self,mode):
         if mode not in ('fishing', 'ruins', 'formations') or mode==self.mode or self.busy:return
         connected=self.runner is not None
+        if self.formation_dialog is not None:
+            self.formation_dialog.close()
         if connected:self.runner.close();self.runner=None;self.set_connected(False)
         self.reset_formation_preview()
         self.guide_coverage = None
+        self.update_formation_details(None, clear=True)
+        self.update_session_stats(None, clear=True)
         self.pending_start=False;self.mode=mode;self.apply_mode();self.cast_count.setText('—');self.result_count.setText('—')
         self.save_ui_preference('activity', mode)
         if connected:self.set_text(self.headline,'正在切換模式');self.set_text(self.detail,'重新連線手機。');self.connect_device()
@@ -548,10 +595,12 @@ class FishingWindow(QtWidgets.QMainWindow):
                        or (self.width() < 1200 and aspect < .85))
         use_footer = compact or (self.mode == 'formations' and self.height() < 760)
         self.compact_controls.setVisible(use_footer)
+        self.controls_group.setVisible(not use_footer)
         self.start_btn.setVisible(not use_footer)
         self.pause_btn.setVisible(not use_footer)
     def update_space_shortcut(self,old,new):
-        command_buttons = (self.usb_help, self.connection_tools, self.maintenance_button, self.language_button)
+        command_buttons = (self.usb_help, self.connection_tools, self.maintenance_button,
+                           self.language_button, self.formation_info)
         widget=new
         while widget is not None and widget is not self:
             if isinstance(widget,(QtWidgets.QLineEdit,QtWidgets.QAbstractSpinBox,QtWidgets.QComboBox,AnimatedSwitch,PhonePreview)) or widget in command_buttons:
@@ -585,12 +634,65 @@ class FishingWindow(QtWidgets.QMainWindow):
             self.pending_profile_reset.add(self.mode)
         self.set_text(self.detail,'設定已儲存並套用。' if self.runner else '設定已儲存，連線後套用。')
     def open_formations_source(self):
-        QtGui.QDesktopServices.openUrl(QtCore.QUrl('https://critterformations.com/'))
+        stage = (self.formation_details or {}).get('stage')
+        if stage is None:
+            stage = (self.session_stats or {}).get('current_stage')
+        if stage is None and self.guide_coverage:
+            stage = [self.guide_coverage['chapter'], self.guide_coverage['stage']]
+        prefix = {'zh_TW': '/zh-hant', 'ko': '/ko'}.get(self.language, '')
+        chapter = stage[0] if stage else None
+        path = f'{prefix}/chapter/{chapter}/' if chapter else '/'
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl('https://critterformations.com' + path))
+
+    def open_formation_details(self):
+        if self.mode != 'formations':
+            return
+        if self.formation_dialog is not None:
+            self.formation_dialog.show()
+            self.formation_dialog.raise_()
+            self.formation_dialog.activateWindow()
+            return
+        dialog = FormationPopup(self.tr, self)
+        dialog.board.set_details(self.formation_details)
+        self.formation_dialog, self.formation_board = dialog, dialog.board
+        dialog.visibilityChanged.connect(lambda visible: self.end_shortcut.setEnabled(not visible))
+
+        def closed(_):
+            if self.formation_dialog is dialog:
+                self.formation_dialog = None
+                self.formation_board = None
+            self.end_shortcut.setEnabled(True)
+
+        dialog.finished.connect(closed)
+        dialog.move(self.geometry().center() - dialog.rect().center())
+        dialog.show()
+        dialog.activateWindow()
+
+    def update_formation_details(self, details, *, clear=False):
+        if clear:
+            self.formation_details = None
+        elif details is None:
+            return
+        elif details == self.formation_details:
+            return
+        else:
+            self.formation_details = deepcopy(details)
+        if self.formation_board is not None:
+            self.formation_board.set_details(self.formation_details)
+
+    def update_session_stats(self, stats, *, clear=False):
+        if clear:
+            self.session_stats = None
+        elif stats is None:
+            return
+        else:
+            self.session_stats = deepcopy(stats)
+        self.formation_stats.set_stats(self.session_stats)
 
     def formations_settings_dialog(self):
         dialog, content = self.maintenance.panel('主線推關設定', width=540)
         settings = self.settings()
-        description = self.label('四種等級外觀視為同一塔塔；缺少攻略或無法確認佈陣時暫停。')
+        description = self.label('四種型態視為同一塔塔；缺少攻略或無法確認佈陣時暫停。')
         content.addWidget(description)
         observe = QtWidgets.QCheckBox(self.tr('觀察辨識，不操作手機'))
         observe.setChecked(settings.get('formations_observe_only', False))
@@ -609,8 +711,7 @@ class FishingWindow(QtWidgets.QMainWindow):
         form.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         for key, label, minimum, maximum in (
                 ('max_casts', '佈陣後挑戰次數上限', 1, 10000),
-                ('max_session_minutes', '時間上限（分鐘）', 1, 1440),
-                ('formations_retry_limit', '同一攻略失敗後重試次數', 0, 10)):
+                ('max_session_minutes', '時間上限（分鐘）', 1, 1440)):
             field = QtWidgets.QSpinBox()
             field.setRange(minimum, maximum)
             field.setValue(int(settings.get(key, 0)))
@@ -618,7 +719,7 @@ class FishingWindow(QtWidgets.QMainWindow):
             form.addRow(self.tr(label), field)
             fields[key] = field
         content.addLayout(form)
-        content.addWidget(self.label('重試設為 0 時，同一關套用攻略後失敗即暫停。', 'muted'))
+        content.addWidget(self.label('戰鬥失敗時等待你手動調整；在遊戲開始戰鬥後自動接續。', 'muted'))
         content.addWidget(self.label('暫停或結束只會停止工具操作；已開啟的遊戲內自動戰鬥仍會繼續。', 'muted'))
 
         def update_limits(checked):
@@ -743,6 +844,8 @@ class FishingWindow(QtWidgets.QMainWindow):
                 return
             shape = frame.image.shape[:2]
             self.update_guide_coverage(None, clear=True)
+            self.update_formation_details(None, clear=True)
+            self.update_session_stats(None, clear=True)
             if self.mode in self.pending_profile_reset:
                 DeviceProfileStore().clear(serial, shape, self.mode, cfg['crop'])
                 self.pending_profile_reset.discard(self.mode)
@@ -778,6 +881,8 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.clear_preview('已中斷連線')
         self.set_connected(False);self.set_text(self.headline,'已中斷連線')
         self.update_guide_coverage(None, clear=True)
+        self.update_formation_details(None, clear=True)
+        self.update_session_stats(None, clear=True)
     def clear_preview(self, message):
         self.reset_formation_preview()
         self.preview_message = message
@@ -1023,9 +1128,11 @@ class FishingWindow(QtWidgets.QMainWindow):
 
     def show_status(self,status,state,reason):
         self._last_messages=(status,state,reason);self._rendering_status=True
+        headline = ('等待手動調整' if self.mode == 'formations'
+                    and status == '等待手動調整佈陣；請在遊戲中開始戰鬥' else status)
         try:
-            if self.headline.text()!=self.tr(status):
-                self.set_text(self.headline,status);self.status_animation.stop();self.status_effect.setOpacity(.25);self.status_animation.setEndValue(1);self.status_animation.start();target=self.headline.pos();self.status_slide.stop();self.status_slide.setStartValue(target+QtCore.QPoint(0,7));self.status_slide.setEndValue(target);self.status_slide.start()
+            if self.headline.text()!=self.tr(headline):
+                self.set_text(self.headline,headline);self.status_animation.stop();self.status_effect.setOpacity(.25);self.status_animation.setEndValue(1);self.status_animation.start();target=self.headline.pos();self.status_slide.stop();self.status_slide.setStartValue(target+QtCore.QPoint(0,7));self.status_slide.setEndValue(target);self.status_slide.start()
             self.detail.setProperty('i18n_source',None)
             text=self.tr(state) if not reason or reason==status else self.tr(state)+' · '+self.tr(reason)
             if self.detail.text()!=text:self.detail.setText(text)
@@ -1055,6 +1162,8 @@ class FishingWindow(QtWidgets.QMainWindow):
             self.runner.arm(self.observe_requested())
         if self.mode == 'formations':
             self.update_guide_coverage(latest.get('guide_coverage'))
+            self.update_formation_details(latest.get('formation_details'))
+            self.update_session_stats(latest.get('session_stats'))
         self.show_status(latest['status'],latest['state'],latest['reason'])
         if self.mode != 'formations' and latest['image'] is not None and self.preview.isChecked():
             self.show_preview_image(latest['image'])

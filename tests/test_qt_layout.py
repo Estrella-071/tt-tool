@@ -10,8 +10,9 @@ from pathlib import Path
 from unittest.mock import patch, Mock
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 from PySide6 import QtCore, QtGui, QtWidgets, QtTest
-from qt_fishing import FishingWindow, PhonePreview, traditional_text
+from qt_fishing import FishingWindow, PhonePreview, STYLE, traditional_text
 from fisher.adb import Device, Frame
+from fisher.formations_data import FormationGuide
 from fisher.project import VERSION
 from adb_app import PHONE_DEFAULTS
 import numpy as np
@@ -21,6 +22,7 @@ class QtLayoutTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app=QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         cls.app.setQuitOnLastWindowClosed(False)
+        cls.guide = FormationGuide()
         # The Windows offscreen plugin does not enumerate installed fonts.
         if os.name == 'nt' and not QtGui.QFontDatabase.families():
             for name in ('msjh.ttc', 'msjhbd.ttc', 'segoeui.ttf', 'segoeuib.ttf'):
@@ -350,7 +352,7 @@ class QtLayoutTests(unittest.TestCase):
         continuous.setChecked(False)
         self.assertTrue(fields['max_casts'].isEnabled())
         self.assertTrue(fields['max_session_minutes'].isEnabled())
-        self.assertEqual(fields['formations_retry_limit'].value(), 0)
+        self.assertNotIn('formations_retry_limit', fields)
         dialog.reject()
         dialog.deleteLater()
         self.assertEqual(self.w.settings(), before)
@@ -382,6 +384,180 @@ class QtLayoutTests(unittest.TestCase):
             self.assertNotIn('開始推關', self.w.start_btn.text())
             self.assertTrue(self.w.compact_controls.isVisible())
         self.w.set_language('zh_TW', persist=False)
+
+    def test_three_activity_buttons_share_one_row_in_all_locales(self):
+        self.w.setStyleSheet(STYLE)
+        self.w.switch_mode('formations')
+        buttons = (self.w.fishing_mode, self.w.ruins_mode, self.w.formations_mode)
+        for width in (700, 1180):
+            self.w.resize(width, 650 if width == 700 else 900)
+            for language in ('zh_TW', 'en', 'ja', 'ko'):
+                with self.subTest(width=width, language=language):
+                    self.w.set_language(language, persist=False)
+                    self.app.processEvents()
+                    self.assertEqual(len({button.geometry().y() for button in buttons}), 1)
+                    for button in buttons:
+                        self.assertGreaterEqual(button.width(), button.fontMetrics().horizontalAdvance(button.text()) + 12)
+                    self.assertLessEqual(buttons[-1].geometry().right(),
+                                         self.w.right_scroll.widget().width())
+
+    def formation_details(self, *, current=False, waiting=False):
+        details = self.guide.formation_details(
+            27, 11, observed_forms={'punchimp': 'punchimp'},
+            verified_placements={'punchimp': {'row': 1, 'column': 1, 'form': 'punchimp'}},
+            applied_stage=(27, 11) if current else (27, 9))
+        details['verification_current'] = current
+        details['waiting_for_manual'] = waiting
+        return details
+
+    def test_guide_popup_contains_only_large_reference_sprites_and_accessible_details(self):
+        self.w.switch_mode('formations')
+        self.w.update_formation_details(self.formation_details())
+        self.assertIsNone(self.w.formation_board)
+        self.w.formation_info.click()
+        dialog, board = self.w.formation_dialog, self.w.formation_board
+        self.assertEqual(dialog.width(), dialog.height())
+        self.assertGreaterEqual(dialog.width(), 500)
+        self.assertEqual(len(board.cells), 5)
+        self.assertTrue(all(len(row) == 5 for row in board.cells))
+        self.assertEqual(sum(cell.data is not None for row in board.cells for cell in row), 15)
+        self.assertFalse(dialog.findChildren(QtWidgets.QLabel))
+        self.assertFalse(dialog.findChildren(QtWidgets.QPushButton))
+        self.assertTrue(all(not cell.text() for row in board.cells for cell in row))
+        cell = board.cells[1][1]
+        self.assertGreaterEqual(cell.width(), 90)
+        self.assertEqual((cell.data['guide_form'], cell.data['owned_form']), ('rockwu', 'punchimp'))
+        self.assertFalse(cell.guide_icon.isNull())
+        self.assertEqual(cell.toolTip(), '')
+        expected = QtGui.QIcon(cell.data['guide_icon_path']).pixmap(96, 96).toImage()
+        self.assertEqual(cell.guide_icon.pixmap(96, 96).toImage(), expected)
+        self.assertIn('Rockwu', cell.accessibleName())
+        self.assertIn('Punchimp', cell.accessibleName())
+        self.assertIn('第 3 型態', cell.accessibleName())
+        self.assertIn('第 1 型態', cell.accessibleName())
+        self.assertIn('27-9', cell.accessibleName())
+        self.assertIn('不代表目前站位', cell.accessibleName())
+        cell.click()
+        self.assertTrue(dialog.isVisible())
+        self.assertEqual(cell.fill_color.name(), '#ead7d5')
+        details = self.formation_details()
+        details['grid'][1][1]['tier_relation'] = 'higher'
+        self.w.update_formation_details(details)
+        self.assertEqual(cell.fill_color.name(), '#c4dbcc')
+        self.assertEqual(board.cells[0][0].fill_color.name(), '#ebf8e8')
+        self.assertEqual(board.cells[0][1].fill_color.name(), '#def5de')
+
+    def test_guide_source_opens_current_localized_chapter_instead_of_submission_evidence(self):
+        self.w.switch_mode('formations')
+        details = self.formation_details()
+        details['source_url'] = 'https://discord.com/channels/evidence'
+        self.w.update_formation_details(details)
+        with patch('qt_fishing.QtGui.QDesktopServices.openUrl', return_value=True) as open_url:
+            for language, prefix in (('zh_TW', '/zh-hant'), ('en', ''), ('ja', ''), ('ko', '/ko')):
+                self.w.set_language(language, persist=False)
+                self.w.formations_source.click()
+                self.assertEqual(open_url.call_args.args[0].toString(),
+                                 f'https://critterformations.com{prefix}/chapter/27/')
+            details['stage'] = [28, 1]
+            self.w.update_formation_details(details)
+            self.w.formations_source.click()
+            self.assertEqual(open_url.call_args.args[0].toString(),
+                             'https://critterformations.com/ko/chapter/28/')
+            self.w.update_formation_details(None, clear=True)
+            self.w.open_formations_source()
+            self.assertEqual(open_url.call_args.args[0].toString(), 'https://critterformations.com/')
+
+    def test_manual_wait_is_annotated_without_ending_the_active_session(self):
+        self.w.switch_mode('formations')
+        details = self.formation_details(current=True, waiting=True)
+        runner = self.raw_preview_runner(None)
+        runner.active.is_set.return_value = True
+        runner.session_started.is_set.return_value = True
+        runner.messages.put(dict(status='自動推關中', state='主線佈陣', reason='',
+                                 casts=2, results=4, image=None, fps=1., age_ms=20.,
+                                 formation_details=details,
+                                 session_stats=dict(start_stage=[27, 5], current_stage=[27, 11],
+                                                    cleared=6, elapsed_s=123.9, running=True,
+                                                    waiting_for_manual=True)))
+        self.w.runner = runner
+        self.w.poll()
+        self.w.formation_info.click()
+        cell = self.w.formation_board.cells[1][1]
+        self.assertIn('等待手動調整', cell.accessibleName())
+        self.assertEqual(cell.fill_color.name(), '#ead7d5')
+        self.assertEqual(self.w.compact_start.text(), '暫停推關')
+        runner.end.assert_not_called()
+        runner.pause.assert_not_called()
+        details['waiting_for_manual'] = False
+        self.w.update_formation_details(details)
+        self.assertNotIn('等待手動調整', cell.accessibleName())
+        self.assertEqual(cell.fill_color.name(), '#ead7d5')
+        self.w.runner = None
+
+    def test_guide_popup_is_non_modal_reuses_one_window_and_does_not_end_runner(self):
+        self.w.switch_mode('formations')
+        self.w.update_formation_details(self.formation_details(current=True, waiting=True))
+        runner = self.raw_preview_runner(None)
+        runner.active.is_set.return_value = True
+        self.w.runner = runner
+        self.w.formation_info.click()
+        dialog = self.w.formation_dialog
+        self.assertIsNotNone(dialog)
+        self.assertFalse(dialog.isModal())
+        self.assertIsNone(self.app.activeModalWidget())
+        self.assertFalse(self.w.end_shortcut.isEnabled())
+        self.w.formation_info.click()
+        self.assertIs(self.w.formation_dialog, dialog)
+        dialog.hide()
+        self.assertTrue(self.w.end_shortcut.isEnabled())
+        self.w.formation_info.click()
+        self.assertIs(self.w.formation_dialog, dialog)
+        self.assertTrue(dialog.isVisible())
+        dialog.activateWindow()
+        QtTest.QTest.qWait(30)
+        QtTest.QTest.keyClick(dialog, QtCore.Qt.Key.Key_Escape)
+        self.app.processEvents()
+        self.assertIsNone(self.w.formation_dialog)
+        self.assertTrue(self.w.end_shortcut.isEnabled())
+        runner.pause.assert_not_called()
+        runner.end.assert_not_called()
+        runner.close.assert_not_called()
+        self.w.formation_info.click()
+        self.w.formation_board.cells[0][0].click()
+        self.app.processEvents()
+        self.assertIsNone(self.w.formation_dialog)
+        self.w.formation_info.click()
+        QtTest.QTest.mouseClick(self.w.formation_board, QtCore.Qt.MouseButton.LeftButton, pos=QtCore.QPoint(2, 2))
+        self.app.processEvents()
+        self.assertIsNone(self.w.formation_dialog)
+        runner.end.assert_not_called()
+        self.w.runner = None
+
+    def test_manual_wait_hero_keeps_short_heading_and_full_instruction(self):
+        self.w.switch_mode('formations')
+        instruction = '等待手動調整佈陣；請在遊戲中開始戰鬥'
+        self.w.show_status(instruction, '主線佈陣', instruction)
+        self.assertEqual(self.w.headline.text(), '等待手動調整')
+        # Real worker messages include the current stage in the reason.
+        self.w.show_status(instruction, '主線佈陣', '27-11 · ' + instruction)
+        self.assertIn('請在遊戲中開始戰鬥', self.w.detail.text())
+
+    def test_four_main_stage_statistics_use_backend_stage_and_paused_elapsed(self):
+        self.w.switch_mode('formations')
+        stats = dict(start_stage=[27, 11], current_stage=[27, 15], cleared=4,
+                     elapsed_s=123.9, running=False)
+        self.w.update_session_stats(stats)
+        values = self.w.formation_stats.values
+        self.assertEqual([values[key].text() for key in ('start_stage', 'current_stage', 'cleared', 'elapsed_s')],
+                         ['27-11', '27-15', '4', '00:02:03'])
+        QtTest.QTest.qWait(40)
+        self.assertEqual(values['elapsed_s'].text(), '00:02:03')
+        self.assertFalse(self.w.stats.isVisible())
+        self.assertTrue(self.w.formation_stats.isVisible())
+        self.w.switch_mode('fishing')
+        self.assertTrue(self.w.stats.isVisible())
+        self.assertFalse(self.w.formation_stats.isVisible())
+        self.assertIsNone(self.w.session_stats)
 
     def test_main_stage_guide_forecast_survives_transient_status_and_clears_on_mode_change(self):
         self.w.switch_mode('formations')

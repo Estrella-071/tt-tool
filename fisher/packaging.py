@@ -10,8 +10,10 @@ from .templates import TEMPLATE_DEFINITIONS
 PUBLIC_FILES = (
     "fisher/formations_data.py", "fisher/formations_vision.py",
     "fisher/formations_controller.py", "fisher/formations_runtime.py",
+    "fisher/formations_widgets.py",
     "tests/test_formations_data.py", "tests/test_formations_vision.py",
     "tests/test_formations_controller.py", "tests/test_formations_runtime.py",
+    "tests/assets/formations/zapooch_placed.png",
     "tools/import_formations.py",
     "fisher/gestures.py", "fisher/gesture_transport.py",
     "assets/gestures/input-bridge.dex", "assets/gestures/manifest.json", "assets/gestures/README.md",

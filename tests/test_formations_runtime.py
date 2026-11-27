@@ -221,10 +221,105 @@ class RuntimeTests(unittest.TestCase):
 
     def test_preview_never_deploys_or_sends_gestures(self):
         self._single_passive_frame()
-        self.assertFalse(self.preview_detector.detect.call_args.kwargs['recognize_equipped'])
+        self.assertTrue(self.preview_detector.detect.call_args.kwargs['recognize_equipped'])
         self.runner.adb.prepare_gestures.assert_not_called()
         self.runner.adb.gesture.assert_not_called()
         self.runner.adb.tap.assert_not_called()
+
+    def test_paused_placement_does_not_repeat_expensive_landing_checks(self):
+        controller = FormationsController(FormationGuide(), self.runner.settings, direct_drag=True)
+        controller.pending = FormationAction('place', (.1, .74), (.5, .4), 'dewgrub', (1, 2))
+        self._single_passive_frame(controller)
+        self.preview_detector.placement_present.assert_not_called()
+        self.assertIsNotNone(controller.pending)
+
+    def test_session_statistics_use_confirmed_stages_and_freeze_paused_time(self):
+        controller = FormationsController(FormationGuide(), self.runner.settings, direct_drag=True)
+        controller.session_at = 100.
+        controller.session_start_stage = (27, 11)
+        controller.confirmed_stage = (27, 19)
+        controller.completed = 8
+        self.runner.paused_at = None
+        stats = self.runner._session_stats(controller, 145.)
+        self.assertEqual((stats['start_stage'], stats['current_stage'], stats['cleared']),
+                         ([27, 11], [27, 19], 8))
+        self.assertEqual(stats['elapsed_s'], 45.)
+        self.runner.active.clear()
+        self.runner.paused_at = 140.
+        self.assertEqual(self.runner._session_stats(controller, 190.)['elapsed_s'], 40.)
+        self.assertFalse(self.runner._session_stats(controller, 190.)['running'])
+
+    def test_end_freezes_elapsed_time_and_a_new_session_resets_it(self):
+        controller = FormationsController(FormationGuide(), self.runner.settings, direct_drag=True)
+        controller.session_at = 100.
+        self.runner.session_started.set()
+        self.runner.paused_at = 140.
+        self.runner.commands.put(('end', 'done'))
+        self.runner._controls(controller)
+        self.assertEqual(self.runner._session_stats(controller, 200.)['elapsed_s'], 40.)
+        self.runner.commands.put(('end', 'done again'))
+        self.runner._controls(controller)
+        self.assertEqual(self.runner._session_stats(controller, 250.)['elapsed_s'], 40.)
+        self.runner.commands.put(('start', False))
+        with patch('fisher.formations_runtime.time.perf_counter', return_value=300.):
+            self.runner._controls(controller)
+        self.assertEqual(self.runner._session_stats(controller, 305.)['elapsed_s'], 5.)
+        self.assertIsNone(controller.session_start_stage)
+
+    def test_formation_metadata_is_copied_and_retains_actual_tier_difference(self):
+        guide = FormationGuide()
+        controller = FormationsController(guide, self.runner.settings, direct_drag=True)
+        controller.confirmed_stage = (27, 11)
+        controller.observed_forms = {'droppit': 'bubbit'}
+        controller.verified_stage = (27, 10)
+        controller.verified_placements = {'droppit': {'row': 3, 'column': 3, 'form': 'bubbit'}}
+        details = self.runner._formation_details(guide, controller)
+        cell = details['grid'][3][3]
+        self.assertEqual((cell['guide_tier'], cell['owned_tier'], cell['tier_relation']), (3, 2, 'lower'))
+        self.assertTrue(cell['verified'])
+        controller.observed_forms['droppit'] = 'haplysia'
+        controller.verified_placements['droppit']['column'] = 0
+        self.assertEqual((cell['owned_form'], cell['actual_cell']), ('bubbit', [3, 3]))
+
+    def test_failure_keeps_session_active_and_manual_battle_resumes_without_rebuilding(self):
+        self.runner.foreground_ready = lambda now: True
+        self.runner.session_started.set()
+        self.runner.capture = Mock()
+        self.runner.capture.width, self.runner.capture.height = 720, 1602
+        clock = [1000.]
+        sequence = 0
+
+        def snapshot():
+            nonlocal sequence
+            sequence += 1
+            clock[0] = 1000.+sequence*.1
+            if sequence >= 31:
+                self.runner.stop.set()
+            return Frame(self.frame.image, clock[0], clock[0], .1, sequence), None
+
+        def detect(*args, **kwargs):
+            if sequence <= 8:
+                return FormationObservation(state='LOSS', stage=(27, 11), targets={'retry': (.365, .895)})
+            if sequence <= 22:
+                return FormationObservation(state='PREP', stage=(27, 11), unit_count=15)
+            return FormationObservation(state='BATTLE', stage=(27, 11))
+
+        self.runner.capture.snapshot.side_effect = snapshot
+        detector = Mock()
+        detector.detect.side_effect = detect
+        messages = []
+        self.runner.emit = messages.append
+        with patch('fisher.formations_runtime.FormationDetector', return_value=detector), \
+                patch('fisher.formations_runtime.time.perf_counter', side_effect=lambda: clock[0]):
+            self.runner._run()
+        self.assertTrue(any(message.get('active') and message['session_stats']['waiting_for_manual']
+                            for message in messages))
+        self.assertFalse(self.runner.controller.manual_intervention)
+        self.assertEqual(self.runner.controller.started, 1)
+        self.runner.adb.tap.assert_called_once_with(438., 2389.65)
+        self.runner.adb.gesture.assert_not_called()
+        self.runner.adb.swipe.assert_not_called()
+        self.assertFalse(self.runner.controller.placed)
 
     def test_coverage_metadata_uses_confirmed_battle_stage(self):
         guide = FormationGuide()

@@ -18,8 +18,9 @@ def observation(state="PREP", count=0, stage=(26, 45), cards=(), auto=True, plac
                            auto_battle=auto, targets=TARGETS, grid=GRID, placement=placement)
 
 
-def card(family="fish", equipped=False, confidence=.95):
-    return SimpleNamespace(family=family, equipped=equipped, confidence=confidence, center=(.15, .74))
+def card(family="fish", equipped=False, confidence=.95, form=None):
+    return SimpleNamespace(family=family, equipped=equipped, confidence=confidence,
+                           center=(.15, .74), form=form)
 
 
 class Guide:
@@ -64,9 +65,11 @@ class ControllerTests(unittest.TestCase):
         self.commit(action)
         self.assertIsNone(self.controller.observe(observation(count=1), self.now))
         self.assertNotIn("fish", self.controller.placed)
+        self.assertFalse(self.controller.verified_placements)
         self.now += .4
         start = self.controller.observe(observation(count=1, placement=("fish", 1, 2)), self.now)
         self.assertEqual(start.name, "start")
+        self.assertTrue(self.controller.verification_current)
         self.commit(start)
         self.assertEqual(self.controller.started, 1)
         self.assertIsNone(self.controller.observe(observation(count=1), self.now))
@@ -396,29 +399,38 @@ class ControllerTests(unittest.TestCase):
         action = self.controller.observe(observation(count=1, auto=True), self.now + .4)
         self.assertEqual(action.name, "start")
 
-    def test_default_failure_stops_and_finite_retry_is_counted_once(self):
-        self.controller.stage = (26, 45)
-        obs = observation(state="LOSS")
-        self.assertTrue(self.stable(obs).pause)
-        self.assertTrue(self.controller.observe(obs, self.now + 1).pause)
-        self.assertEqual(self.controller.failures[(26, 45)], 1)
-        self.settings["formations_retry_limit"] = 1
-        self.controller.result_seen = False
-        self.assertTrue(self.controller.observe(obs, self.now + 2).pause)
-        self.assertEqual(self.controller.failures[(26, 45)], 2)
+    def test_every_retry_setting_enters_manual_wait_and_navigates_only_once(self):
+        for budget in (0, 1, 5):
+            with self.subTest(legacy_retry_budget=budget):
+                self.settings['formations_retry_limit'] = budget
+                self.controller = FormationsController(Guide(), self.settings)
+                self.controller.stage = (26, 45)
+                obs = observation(state='LOSS')
+                retry = self.stable(obs)
+                self.assertEqual(retry.name, 'retry')
+                self.assertFalse(retry.pause)
+                self.assertTrue(self.controller.manual_intervention)
+                self.assertEqual(self.controller.manual_stage, (26, 45))
+                self.commit(retry)
+                self.assertIsNone(self.controller.observe(obs, self.now + 1))
+                self.assertIsNone(self.controller.observe(obs, self.now + 100))
+                self.assertEqual(self.controller.failures[(26, 45)], 1)
 
-    def test_native_loss_beyond_arranged_stage_gets_first_guide_attempt(self):
+    def test_native_loss_beyond_arranged_stage_waits_for_manual_adjustment(self):
         self.controller.stage = (26, 45)
         self.controller.battle_stage = (26, 47)
         action = self.stable(observation(state="LOSS", stage=None))
         self.assertEqual(action.name, "retry")
         self.assertNotIn((26, 47), self.controller.failures)
+        self.assertTrue(self.controller.manual_intervention)
+        self.assertEqual(self.controller.manual_stage, (26, 47))
 
     def test_loss_screen_stage_takes_precedence_over_previous_battle(self):
         self.controller.stage = self.controller.battle_stage = (26, 45)
         action = self.stable(observation(state="LOSS", stage=(26, 46)))
         self.assertEqual(action.name, "retry")
         self.assertNotIn((26, 45), self.controller.failures)
+        self.assertEqual(self.controller.manual_stage, (26, 46))
 
     def test_unreadable_loss_stage_is_checked_in_preparation_before_counting(self):
         self.controller.stage = self.controller.battle_stage = (26, 45)
@@ -427,16 +439,20 @@ class ControllerTests(unittest.TestCase):
         self.assertFalse(self.controller.failures)
         self.commit(retry)
         action = self.stable(observation(count=15, stage=(26, 46)))
-        self.assertEqual(action.name, "clear")
-        self.assertFalse(self.controller.failures)
+        self.assertIsNone(action)
+        self.assertEqual(self.controller.manual_stage, (26, 46))
+        self.assertEqual(self.controller.failures, {(26, 46): 1})
+        self.assertEqual(self.controller.stage, (26, 45))
 
-    def test_unreadable_same_guide_loss_stops_before_another_battle(self):
+    def test_unreadable_same_guide_loss_waits_without_stopping_session(self):
         self.controller.stage = self.controller.battle_stage = (26, 45)
         retry = self.stable(observation(state="LOSS", stage=None))
         self.commit(retry)
         action = self.stable(observation(count=15))
-        self.assertTrue(action.pause)
+        self.assertIsNone(action)
+        self.assertTrue(self.controller.manual_intervention)
         self.assertEqual(self.controller.failures[(26, 45)], 1)
+        self.assertIsNone(self.controller.observe(observation(count=15), self.now + 100))
 
     def test_native_advancement_waits_until_boss_preparation_screen(self):
         self.controller.stage = self.controller.battle_stage = (26, 45)
@@ -461,13 +477,17 @@ class ControllerTests(unittest.TestCase):
         self.assertIsNone(self.stable(observation(count=15, stage=(26, 4))))
         self.assertIsNone(self.controller.formation)
 
-    def test_loss_retry_navigation_can_pass_through_map(self):
+    def test_manual_wait_never_navigates_map_home_or_quiet_preparation(self):
         self.settings["formations_retry_limit"] = 1
         action = self.stable(observation(state="LOSS"))
         self.assertEqual(action.name, "retry")
         self.commit(action)
-        action = self.stable(observation(state="MAP", stage=None))
-        self.assertEqual(action.name, "map_start")
+        for state in ('MAP', 'HOME', 'PREP'):
+            with self.subTest(state=state):
+                self.assertIsNone(self.stable(observation(state=state, count=15)))
+                self.assertIsNone(self.controller.observe(
+                    observation(state=state, count=15), self.now + 60))
+                self.assertTrue(self.controller.manual_intervention)
 
     def test_win_counts_once_and_next_stage_rebuilds(self):
         self.controller.stage = self.controller.battle_stage = (26, 45)
@@ -504,6 +524,301 @@ class ControllerTests(unittest.TestCase):
         self.controller.invalidate()
         action = self.stable(observation(count=1))
         self.assertEqual(action.name, "clear")
+
+    def test_manual_wait_preserves_history_but_discards_input_placement_state(self):
+        self.controller.stage = self.controller.battle_stage = (26, 45)
+        self.controller.placed = {'fish': (1, 2)}
+        self.controller.verified_placements = {'fish': {'row': 1, 'column': 2, 'form': None}}
+        self.controller.verified_stage = (26, 45)
+        self.controller.verification_current = True
+        self.controller.pending = FormationAction('start')
+        retry = self.stable(observation(state='LOSS'))
+        self.assertEqual(retry.name, 'retry')
+        self.assertFalse(self.controller.placed)
+        self.assertFalse(self.controller.verification_current)
+        self.assertEqual(self.controller.verified_placements['fish']['row'], 1)
+        self.commit(retry)
+        self.controller.invalidate()
+        self.assertTrue(self.controller.manual_intervention)
+        self.assertEqual(self.controller.manual_stage, (26, 45))
+        self.assertIsNone(self.stable(observation(state='LOSS')))
+        self.assertIsNone(self.stable(observation(count=15)))
+        self.controller.reset()
+        self.assertFalse(self.controller.manual_intervention)
+        self.assertIsNone(self.controller.manual_stage)
+
+    def test_manual_battle_resumes_without_clearing_and_counts_attempt_once(self):
+        self.controller.stage = self.controller.battle_stage = (26, 45)
+        self.controller.started = 1
+        self.commit(self.stable(observation(state='LOSS')))
+        self.assertIsNone(self.stable(observation(count=15)))
+        # A settled board is not evidence that the user has finished arranging it.
+        self.assertTrue(self.controller.manual_intervention)
+        self.assertEqual(self.controller.started, 1)
+        battle = observation(state='BATTLE', stage=(26, 45))
+        self.controller.observe(battle, self.now)
+        self.now += .2
+        self.assertIsNone(self.controller.observe(battle, self.now))
+        self.assertTrue(self.controller.manual_intervention)
+        self.now += .1
+        self.assertIsNone(self.controller.observe(battle, self.now))
+        self.assertFalse(self.controller.manual_intervention)
+        self.assertIsNone(self.controller.manual_stage)
+        self.assertEqual(self.controller.started, 2)
+        self.assertEqual(self.controller.battle_stage, (26, 45))
+        self.assertFalse(self.controller.placed)
+        self.assertFalse(self.controller.verification_current)
+        self.assertIsNone(self.controller.observe(battle, self.now + .3))
+        self.assertEqual(self.controller.started, 2)
+        self.assertIsNone(self.stable(observation(state='BATTLE', stage=(26, 46))))
+        self.assertEqual(self.controller.completed, 1)
+
+    def test_manual_wait_rejects_implausible_battle_and_can_repeat_after_new_defeat(self):
+        self.controller.stage = self.controller.battle_stage = (26, 53)
+        self.commit(self.stable(observation(state='LOSS', stage=(26, 53))))
+        self.assertIsNone(self.stable(observation(state='BATTLE', stage=(26, 5))))
+        self.assertTrue(self.controller.manual_intervention)
+        self.assertEqual(self.controller.started, 0)
+        self.assertIsNone(self.stable(observation(state='BATTLE', stage=(26, 53))))
+        self.assertEqual(self.controller.started, 1)
+        retry = self.stable(observation(state='LOSS', stage=(26, 53)))
+        self.assertEqual(retry.name, 'retry')
+        self.assertTrue(self.controller.manual_intervention)
+        self.assertEqual(self.controller.failures[(26, 53)], 2)
+
+    def test_manual_wait_survives_unknown_screen_and_missing_retry_target(self):
+        obs = observation(state='LOSS')
+        obs.targets = {}
+        self.assertIsNone(self.stable(obs))
+        self.assertTrue(self.controller.manual_intervention)
+        unknown = observation(state='UNKNOWN', stage=None)
+        self.assertIsNone(self.stable(unknown))
+        self.assertIsNone(self.controller.observe(unknown, self.now + 60))
+        self.assertTrue(self.controller.manual_intervention)
+
+    def test_known_failure_stage_counts_skipped_clear_only_once(self):
+        self.controller.stage = self.controller.battle_stage = (26, 45)
+        self.controller.completed = 2
+        retry = self.stable(observation(state='LOSS', stage=(26, 46)))
+        self.assertEqual(retry.name, 'retry')
+        self.assertEqual(self.controller.completed, 3)
+        self.commit(retry)
+        for _ in range(2):
+            self.assertIsNone(self.stable(observation(count=15, stage=(26, 46))))
+            self.assertEqual(self.controller.completed, 3)
+        self.assertIsNone(self.stable(observation(state='BATTLE', stage=(26, 46))))
+        self.assertEqual(self.controller.started, 1)
+        self.assertEqual(self.controller.completed, 3)
+
+    def test_unreadable_failure_counts_skipped_clear_after_preparation_confirms_stage(self):
+        self.controller.stage = self.controller.battle_stage = (26, 45)
+        self.controller.completed = 2
+        retry = self.stable(observation(state='LOSS', stage=None))
+        self.assertEqual(self.controller.completed, 2)
+        self.commit(retry)
+        for _ in range(2):
+            self.assertIsNone(self.stable(observation(count=15, stage=(26, 46))))
+            self.assertEqual(self.controller.completed, 3)
+        self.assertIsNone(self.stable(observation(state='BATTLE', stage=(26, 46))))
+        self.assertEqual(self.controller.started, 1)
+        self.assertEqual(self.controller.completed, 3)
+
+    def test_manual_failure_resolution_does_not_recount_previous_win(self):
+        for known_loss in (True, False):
+            with self.subTest(known_loss=known_loss):
+                self.controller = FormationsController(Guide(), self.settings)
+                self.controller.stage = self.controller.battle_stage = (26, 45)
+                self.controller.completed = 1
+                self.controller.result_seen = True
+                retry = self.stable(observation(state='LOSS',
+                                                stage=(26, 47) if known_loss else None))
+                self.commit(retry)
+                self.assertIsNone(self.stable(observation(count=15, stage=(26, 47))))
+                # Stage45 was already counted by WIN; only46 is newly proven clear.
+                self.assertEqual(self.controller.completed, 2)
+                self.assertIsNone(self.stable(observation(state='BATTLE', stage=(26, 47))))
+                self.assertEqual(self.controller.completed, 2)
+
+    def test_native_cross_chapter_progress_counts_every_skipped_clear(self):
+        self.controller.stage = self.controller.battle_stage = (27, 79)
+        self.assertIsNone(self.stable(observation(state='BATTLE', stage=(28, 2))))
+        self.assertEqual(self.controller.completed, 3)
+        self.assertIsNone(self.controller.observe(observation(state='BATTLE', stage=(28, 2)),
+                                                  self.now + 1.))
+        self.assertEqual(self.controller.completed, 3)
+
+    def test_cross_chapter_manual_failure_resolution_excludes_failed_stage(self):
+        for known_loss in (True, False):
+            with self.subTest(known_loss=known_loss):
+                self.controller = FormationsController(Guide(), self.settings)
+                self.controller.stage = self.controller.battle_stage = (27, 79)
+                retry = self.stable(observation(state='LOSS',
+                                                stage=(28, 2) if known_loss else None))
+                self.commit(retry)
+                self.assertIsNone(self.stable(observation(count=15, stage=(28, 2))))
+                # Clears27-79,27-80,28-1;28-2 itself failed.
+                self.assertEqual(self.controller.completed, 3)
+                self.assertIsNone(self.stable(observation(state='BATTLE', stage=(28, 2))))
+                self.assertEqual(self.controller.completed, 3)
+
+    def test_cross_chapter_failure_does_not_recount_already_seen_boss_win(self):
+        for known_loss in (True, False):
+            with self.subTest(known_loss=known_loss):
+                self.controller = FormationsController(Guide(), self.settings)
+                self.controller.stage = self.controller.battle_stage = (27, 80)
+                self.controller.completed = 1
+                self.controller.result_seen = True
+                retry = self.stable(observation(state='LOSS',
+                                                stage=(28, 2) if known_loss else None))
+                self.commit(retry)
+                self.assertIsNone(self.stable(observation(count=15, stage=(28, 2))))
+                # WIN already counted27-80; only28-1 is newly proven clear.
+                self.assertEqual(self.controller.completed, 2)
+                self.assertIsNone(self.stable(observation(state='BATTLE', stage=(28, 2))))
+                self.assertEqual(self.controller.completed, 2)
+
+    def test_session_start_uses_first_stable_active_stage_and_survives_pause(self):
+        passive = observation(stage=(76, 5), count=15)
+        for now in (10., 10.4, 10.8):
+            self.controller.observe_stage(passive, now, read_only=True)
+        self.assertIsNone(self.controller.session_start_stage)
+        self.controller.invalidate()
+        self.assertEqual(self.stable(observation()).name, 'water')
+        self.assertEqual(self.controller.session_start_stage, (26, 45))
+        self.controller.invalidate()
+        self.stable(observation(state='BATTLE', stage=(26, 46)))
+        self.assertEqual(self.controller.session_start_stage, (26, 45))
+        self.controller.reset()
+        self.assertIsNone(self.controller.session_start_stage)
+
+    def test_session_start_captures_battle_and_missing_guide_before_return(self):
+        self.stable(observation(state='BATTLE', stage=(27, 1)))
+        self.assertEqual(self.controller.session_start_stage, (27, 1))
+        self.controller.reset()
+        action = self.stable(observation(stage=(76, 5), count=15))
+        self.assertTrue(action.pause)
+        self.assertEqual(self.controller.session_start_stage, (76, 5))
+        self.controller.reset()
+        self.controller.battle_stage = (26, 53)
+        self.stable(observation(state='BATTLE', stage=(26, 4)))
+        self.assertIsNone(self.controller.session_start_stage)
+
+    def test_confident_forms_are_remembered_before_stage_stability_without_starting(self):
+        guide = Guide()
+        guide.catalog = (
+            {'family': 'fish', 'element': 'Water', 'form': 'fish_t1'},
+            {'family': 'fish', 'element': 'Water', 'form': 'fish_t2'},
+            {'family': 'fish', 'element': 'Water', 'form': 'fish_t2', 'glitter': True},
+            {'family': 'eel', 'element': 'Water', 'form': 'eel_t1'},
+        )
+        self.controller = FormationsController(guide, self.settings)
+        cards = (card(form='fish_t2', confidence=.90),
+                 card(form='fish_t1', confidence=.75),
+                 card('eel', form='eel_t1', confidence=.69),
+                 card(None, form='unknown', confidence=.99))
+        self.assertFalse(self.controller.observe_stage(
+            observation(stage=None, cards=cards), 10., read_only=True))
+        self.assertEqual(self.controller.observed_forms, {'fish': 'fish_t2'})
+        self.assertIsNone(self.controller.session_start_stage)
+        self.assertIsNone(self.controller.session_at)
+        self.assertEqual((self.controller.started, self.controller.completed), (0, 0))
+        self.assertIsNone(self.controller.pending)
+        self.controller.observe_stage(observation(cards=(card(form='eel_t1'), card())),
+                                      10.1, read_only=True)
+        self.assertEqual(self.controller.observed_forms, {'fish': 'fish_t2'})
+        self.controller.observe_stage(observation(cards=(card(form='fish_t2:glitter'),)),
+                                      10.2, read_only=True)
+        self.assertEqual(self.controller.observed_forms['fish'], 'fish_t2:glitter')
+        self.controller.observe_stage(observation(cards=(card('eel', equipped=True,
+                                                               form='eel_t1'),)),
+                                      10.3, read_only=True)
+        self.assertEqual(self.controller.observed_forms['eel'], 'eel_t1')
+
+    def test_form_field_keeps_existing_positional_action_destination(self):
+        action = FormationAction('stage', (.1, .74), (.5, .36), 'fish', (0, 2),
+                                 'drag', False, (4, 4))
+        self.assertEqual(action.destination, (4, 4))
+        self.assertIsNone(action.form)
+
+    def test_selected_form_survives_staging_and_relocation_acknowledgement(self):
+        guide = Guide()
+        guide.catalog = ({'family': 'fish', 'element': 'Water', 'form': 'fish_t2'},)
+        guide.formation = SimpleNamespace(cells=((4, 4, 'fish'),),
+                                          source_id='fixture', url='https://example.test/guide')
+        self.controller = FormationsController(guide, self.settings)
+        element = self.stable(observation())
+        self.commit(element)
+        for _ in range(2):
+            reset = self.controller.observe(observation(cards=(card(form='fish_t2'),)), self.now)
+            self.commit(reset)
+        staged = self.controller.observe(observation(cards=(card(form='fish_t2'),)), self.now)
+        self.assertEqual((staged.name, staged.form), ('stage', 'fish_t2'))
+        self.assertEqual(self.controller.observed_forms, {'fish': 'fish_t2'})
+        self.assertFalse(self.controller.verified_placements)
+        self.commit(staged)
+        relocated = self.controller.observe(
+            observation(count=1, placement=('fish', 0, 2)), self.now)
+        self.assertEqual((relocated.name, relocated.form), ('relocate', 'fish_t2'))
+        self.assertFalse(self.controller.verified_placements)
+        self.commit(relocated)
+        start = self.controller.observe(observation(count=1, placement=('fish', 4, 4)), self.now)
+        self.assertEqual(start.name, 'start')
+        self.assertEqual(self.controller.verified_placements,
+                         {'fish': {'row': 4, 'column': 4, 'form': 'fish_t2'}})
+        self.assertEqual(self.controller.verified_stage, (26, 45))
+        self.assertEqual(self.controller.verified_source_id, 'fixture')
+        self.assertEqual(self.controller.verified_source_url, 'https://example.test/guide')
+        self.assertTrue(self.controller.verification_current)
+        self.controller.invalidate()
+        self.assertFalse(self.controller.verification_current)
+        self.assertFalse(self.controller.placed)
+        self.assertEqual(self.controller.verified_placements['fish']['form'], 'fish_t2')
+        self.assertEqual(self.controller.observed_forms['fish'], 'fish_t2')
+        self.controller.reset()
+        self.assertFalse(self.controller.verified_placements)
+        self.assertFalse(self.controller.observed_forms)
+        self.assertIsNone(self.controller.verified_stage)
+
+    def test_complete_snapshot_requires_every_acknowledged_guide_cell(self):
+        for size in (14, 15):
+            with self.subTest(size=size):
+                cells = tuple((index//5, index%5, f'unit{index}') for index in range(size))
+                guide = Guide()
+                guide.catalog = tuple({'family': family, 'element': 'Water', 'form': family+'_t2'}
+                                      for _, _, family in cells)
+                guide.formation = SimpleNamespace(cells=cells, source_id='full-board',
+                                                  url='https://example.test/full')
+                self.controller = FormationsController(guide, self.settings, direct_drag=True)
+                cards = tuple(card(family, form=family+'_t2') for _, _, family in cells)
+                self.commit(self.stable(observation(cards=cards)))
+                action = self.controller.observe(observation(cards=cards), self.now)
+                for index, (row, column, family) in enumerate(cells):
+                    self.assertEqual((action.name, action.family, action.form),
+                                     ('place', family, family+'_t2'))
+                    self.assertFalse(self.controller.verified_placements)
+                    self.commit(action)
+                    action = self.controller.observe(
+                        observation(count=index+1, cards=cards,
+                                    placement=(family, row, column)), self.now)
+                self.assertEqual(action.name, 'start')
+                self.assertEqual(len(self.controller.verified_placements), size)
+                self.assertTrue(self.controller.verification_current)
+                snapshot = {key: value.copy() for key, value in self.controller.verified_placements.items()}
+                self.controller.placed.clear()
+                self.assertEqual(self.controller.verified_placements, snapshot)
+                self.controller.invalidate()
+                self.assertFalse(self.controller.verification_current)
+                self.assertEqual(self.controller.verified_placements, snapshot)
+
+    def test_new_confirmed_stage_marks_verified_history_as_previous(self):
+        self.controller.verified_stage = (26, 45)
+        self.controller.verified_placements = {'fish': {'row': 1, 'column': 2, 'form': None}}
+        self.controller.verification_current = True
+        self.controller.stage = self.controller.battle_stage = (26, 45)
+        self.stable(observation(state='BATTLE', stage=(26, 46)))
+        self.assertFalse(self.controller.verification_current)
+        self.assertEqual(self.controller.verified_stage, (26, 45))
+        self.assertEqual(self.controller.completed, 1)
 
 
 if __name__ == "__main__":

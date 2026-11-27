@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Main-stage decisions, with a fresh-screen acknowledgement after every input."""
 from dataclasses import dataclass
+from .formations_data import STAGES_PER_CHAPTER
 
 
 @dataclass(frozen=True)
@@ -13,11 +14,13 @@ class FormationAction:
     reason: str = ""
     pause: bool = False
     destination: tuple[int, int] | None = None
+    form: str | None = None
 
 
 class FormationsController:
     """Only confirmed preparation screens may clear, scroll, or place units."""
     BUFFER_CELL = (0, 2)
+    MANUAL_WAIT_REASON = '等待手動調整佈陣；請在遊戲中開始戰鬥'
     LABELS = {
         "UNKNOWN": "等待確認畫面", "HOME": "遊戲主畫面", "MAP": "主線地圖",
         "PREP": "主線佈陣", "BATTLE": "主線戰鬥", "TRANSITION": "戰鬥切換中",
@@ -30,16 +33,27 @@ class FormationsController:
         self.settings = settings
         self.direct_drag = direct_drag
         self.elements = {item["family"]: item["element"].lower() for item in guide.catalog}
+        self._form_families = {
+            item['form'] + (':glitter' if item.get('glitter') else ''): item['family']
+            for item in guide.catalog if isinstance(item.get('form'), str)}
         self.reset()
 
     def reset(self):
         self.started = 0
         self.completed = 0
         self.session_at = None
+        self.session_start_stage = None
         self.stage = None
         self.confirmed_stage = None
         self.formation = None
         self.placed = {}
+        self._placed_forms = {}
+        self.observed_forms = {}
+        self.verified_placements = {}
+        self.verified_stage = None
+        self.verified_source_id = ''
+        self.verified_source_url = ''
+        self.verification_current = False
         self.pending = None
         self.pending_at = 0.
         self.next_action_at = 0.
@@ -48,6 +62,12 @@ class FormationsController:
         self.search_swipes = 0
         self.placement_retries = {}
         self.failures = {}
+        self.manual_intervention = False
+        self.manual_stage = None
+        self._manual_retry_sent = False
+        self._manual_failure_counted = False
+        self._manual_progress_stage = None
+        self._manual_previous_win = False
         self.battle_stage = None
         self.result_seen = False
         self.deferred_loss = False
@@ -64,6 +84,8 @@ class FormationsController:
         """After pause or lost focus, reconstruct from the visible board."""
         self.pending = None
         self.placed.clear()
+        self._placed_forms.clear()
+        self.verification_current = False
         self.filter = None
         self.clear_required = True
         self.stable_key = None
@@ -75,8 +97,8 @@ class FormationsController:
         self.settings = settings
         self.invalidate()
 
-    @staticmethod
-    def _pause(reason):
+    def _pause(self, reason):
+        self.verification_current = False
         return FormationAction("PAUSE", reason=reason, pause=True)
 
     def _tap(self, obs, target, reason):
@@ -102,6 +124,46 @@ class FormationsController:
             return previous[1] <= current[1] <= previous[1] + 10
         return current[0] == previous[0] + 1 and current[1] <= 10
 
+    def _card_form(self, card):
+        """Keep a recognised form only when its catalog family also agrees."""
+        family = getattr(card, 'family', None)
+        form = getattr(card, 'form', None)
+        if (isinstance(family, str) and family in self.elements
+                and getattr(card, 'confidence', 0.) >= .70 and isinstance(form, str)
+                and self._form_families.get(form) == family):
+            return form
+        return None
+
+    def _remember_forms(self, cards):
+        trusted = {}
+        for card in cards:
+            form = self._card_form(card)
+            if form is None:
+                continue
+            previous = trusted.get(card.family)
+            if previous is None or card.confidence > previous.confidence:
+                trusted[card.family] = card
+        for family, card in trusted.items():
+            self.observed_forms[family] = card.form
+            verified = self.verified_placements.get(family)
+            if verified and verified['form'] is not None and verified['form'] != card.form:
+                self.verification_current = False
+
+    def _complete_verification(self):
+        """Publish a copy only after every requested cell was acknowledged."""
+        if self.formation is None or self.stage is None:
+            return
+        expected = {family: (row, column) for row, column, family in self.formation.cells}
+        if self.placed != expected or set(self._placed_forms) != set(expected):
+            return
+        self.verified_placements = {
+            family: {'row': row, 'column': column, 'form': self._placed_forms[family]}
+            for family, (row, column) in expected.items()}
+        self.verified_stage = tuple(self.stage)
+        self.verified_source_id = getattr(self.formation, 'source_id', '') or ''
+        self.verified_source_url = getattr(self.formation, 'url', '') or ''
+        self.verification_current = True
+
     def observe_stage(self, obs, now, *, read_only=False):
         """Settle a screen label and update display-only stage confirmation.
 
@@ -109,6 +171,10 @@ class FormationsController:
         follow manual progress beyond the active session's expected range;
         they never change battle progress, pending actions or session limits.
         """
+        if obs.state == 'PREP':
+            # Family appearance is global metadata: a trustworthy card can be
+            # remembered before the independently checked stage label settles.
+            self._remember_forms(getattr(obs, 'roster', ()))
         key = (obs.state, obs.stage)
         if key != self.stable_key:
             self.stable_key, self.stable_at, self.stable_frames = key, now, 1
@@ -126,6 +192,10 @@ class FormationsController:
         if (obs.state in ("PREP", "BATTLE") and valid_stage
                 and (read_only or self._plausible_stage(stage))):
             self.confirmed_stage = tuple(stage)
+            if not read_only and self.session_start_stage is None:
+                self.session_start_stage = tuple(stage)
+            if self.verified_stage is not None and self.verified_stage != tuple(stage):
+                self.verification_current = False
         return True
 
     def observe(self, obs, now):
@@ -136,6 +206,8 @@ class FormationsController:
             return limit
         if not self.observe_stage(obs, now) or now < self.next_action_at:
             return None
+        if self.manual_intervention:
+            return self._observe_manual_wait(obs)
         if obs.state == "UNKNOWN":
             if self.unknown_at is None:
                 self.unknown_at = now
@@ -160,21 +232,25 @@ class FormationsController:
             loss_stage = obs.stage
             if loss_stage is not None and not self._plausible_stage(loss_stage):
                 loss_stage = None
-            if not self.result_seen:
-                stage = loss_stage or self.battle_stage or self.stage
-                # Native auto may have advanced beyond the board last arranged.
-                # Such a stop gets its first guide attempt before retry limits apply.
-                self.deferred_loss = loss_stage is None
-                if not self.deferred_loss and stage == self.stage:
-                    self.failures[stage] = self.failures.get(stage, 0) + 1
-                self.result_seen = True
-            stage = loss_stage or self.battle_stage or self.stage
-            if (not self.deferred_loss
-                    and self.failures.get(stage, 0) > self.settings["formations_retry_limit"]):
-                return self._pause("挑戰失敗，已達重試上限")
-            if self.pending is not None:
-                return self._wait_navigation(now)
-            return self._tap(obs, "retry", "返回佈陣並重新挑戰")
+            self.manual_intervention = True
+            self.manual_stage = loss_stage or self.battle_stage or self.stage
+            self._manual_retry_sent = False
+            self._manual_failure_counted = False
+            self._manual_progress_stage = self.battle_stage
+            self._manual_previous_win = self.result_seen
+            self.pending = None
+            self.placed.clear()
+            self._placed_forms.clear()
+            self.placement_retries.clear()
+            self.filter = None
+            self.clear_required = True
+            self.verification_current = False
+            self.deferred_loss = False
+            self.result_seen = True
+            if loss_stage is not None:
+                self._record_manual_progress(tuple(loss_stage))
+                self._count_manual_failure(tuple(loss_stage))
+            return self._observe_manual_wait(obs)
         if obs.state == "WIN":
             if not self.result_seen:
                 self.completed += 1
@@ -208,14 +284,6 @@ class FormationsController:
             self.reason = "等待確認畫面"
             return None
         self.stage_missing_at = None
-        if self.deferred_loss:
-            # A dimmed result may hide its stage. Navigate back to preparation
-            # before attributing that defeat to an already-applied guide.
-            self.deferred_loss = False
-            if obs.stage == self.stage:
-                self.failures[obs.stage] = self.failures.get(obs.stage, 0) + 1
-                if self.failures[obs.stage] > self.settings["formations_retry_limit"]:
-                    return self._pause("挑戰失敗，已達重試上限")
         if self.battle_stage is not None:
             if self.pending is not None and self.pending.name == "start" and not self.battle_seen:
                 return self._wait_navigation(now)
@@ -236,6 +304,8 @@ class FormationsController:
                 return self._pause(f"攻略未收錄 {obs.stage[0]}-{obs.stage[1]}，已暫停")
             self.stage = obs.stage
             self.placed.clear()
+            self._placed_forms.clear()
+            self.verification_current = False
             self.pending = None
             self.clear_required = True
             self.filter = None
@@ -251,9 +321,12 @@ class FormationsController:
                 return self._tap(obs, "clear", "撤回目前所有塔塔")
             self.clear_required = False
             self.placed.clear()
+            self._placed_forms.clear()
+            self.verification_current = False
             self.placement_retries.clear()
             self.filter = None
         if obs.unit_count != len(self.placed):
+            self.verification_current = False
             return self._pause("上陣數量與操作記錄不符，已暫停")
         remaining = [cell for cell in self.formation.cells if cell[2] not in self.placed]
         outside_buffer = [cell for cell in remaining if cell[:2] != self.BUFFER_CELL]
@@ -298,19 +371,76 @@ class FormationsController:
                     return FormationAction("stage", card.center,
                                            obs.grid[self.BUFFER_CELL[0]][self.BUFFER_CELL[1]],
                                            family, self.BUFFER_CELL,
-                                           "依攻略拖曳塔塔至網格", destination=(row, column))
+                                           "依攻略拖曳塔塔至網格", destination=(row, column),
+                                           form=self._card_form(card))
                 return FormationAction("place", card.center, obs.grid[row][column], family,
-                                       (row, column), "依攻略拖曳塔塔至網格")
+                                       (row, column), "依攻略拖曳塔塔至網格",
+                                       form=self._card_form(card))
         if self.search_swipes >= 5:
             missing = ", ".join(cell[2] for cell in remaining if self.elements.get(cell[2]) == self.filter)
             return self._pause("找不到攻略所需塔塔：" + missing)
         return FormationAction("search_scroll", (.86, .74), (.24, .74), reason="尋找攻略所需塔塔")
 
-    def _record_progress(self, previous, current):
+    def _count_manual_failure(self, stage):
+        if not self._manual_failure_counted:
+            self.failures[stage] = self.failures.get(stage, 0) + 1
+            self._manual_failure_counted = True
+
+    def _record_manual_progress(self, failed_stage):
+        """Resolve a skipped battle label once, without counting the failed stage."""
+        if self._manual_progress_stage is not None:
+            self._record_progress(self._manual_progress_stage, failed_stage,
+                                  first_already_counted=self._manual_previous_win)
+            self._manual_progress_stage = None
+            self._manual_previous_win = False
+
+    def _observe_manual_wait(self, obs):
+        """Leave the user's board alone until a new battle visibly starts."""
+        self.verification_current = False
+        self.reason = self.MANUAL_WAIT_REASON
+        current = tuple(obs.stage) if isinstance(obs.stage, (tuple, list)) else None
+        confirmed = (current is not None and current == self.confirmed_stage
+                     and self._plausible_stage(current))
+        if obs.state == 'BATTLE' and confirmed:
+            self._count_manual_failure(current)
+            self.manual_intervention = False
+            self.manual_stage = None
+            self._manual_retry_sent = False
+            self._manual_failure_counted = False
+            self._manual_progress_stage = None
+            self._manual_previous_win = False
+            self.pending = None
+            self.started += 1
+            self.battle_stage = current
+            self.result_seen = self.deferred_loss = False
+            self.battle_seen = True
+            self.reason = '已偵測到手動開戰，繼續自動推關'
+            return None
+        if obs.state == 'PREP' and confirmed:
+            self.manual_stage = current
+            self._record_manual_progress(current)
+            self._count_manual_failure(current)
+        if obs.state != 'LOSS':
+            self.pending = None
+            return None
+        # Retry only dismisses the failure and opens preparation. Once sent,
+        # repeated frames, pause/resume, and navigation delays cannot resend it.
+        if not self._manual_retry_sent:
+            point = obs.targets.get('retry')
+            if point is not None:
+                return FormationAction('retry', point=point,
+                                       reason='挑戰失敗，返回佈陣等待手動調整')
+        return None
+
+    def _record_progress(self, previous, current, *, first_already_counted=False):
+        cleared = 0
         if current[0] == previous[0] and current[1] > previous[1]:
-            self.completed += current[1] - previous[1]
+            cleared = current[1] - previous[1]
         elif current[0] == previous[0] + 1:
-            self.completed += 1
+            cleared = STAGES_PER_CHAPTER-previous[1]+current[1]
+        if first_already_counted:
+            cleared = max(0, cleared-1)
+        self.completed += cleared
 
     def _wait_navigation(self, now):
         if now - self.pending_at > 8:
@@ -324,6 +454,8 @@ class FormationsController:
             if obs.unit_count == 0:
                 self.clear_required = False
                 self.placed.clear()
+                self._placed_forms.clear()
+                self.verification_current = False
                 self.placement_retries.clear()
                 self.pending = None
                 return None
@@ -336,10 +468,13 @@ class FormationsController:
                         return FormationAction("relocate",
                                                obs.grid[action.cell[0]][action.cell[1]],
                                                obs.grid[row][column], action.family,
-                                               action.destination, "依攻略拖曳塔塔至網格")
+                                               action.destination, "依攻略拖曳塔塔至網格",
+                                               form=action.form)
                     self.placed[action.family] = action.cell
+                    self._placed_forms[action.family] = action.form
                     self.pending = None
                     self.search_swipes = 0
+                    self._complete_verification()
                     return None
                 self.reason = "等待確認塔塔落點"
             elif action.name == "relocate" or obs.unit_count != len(self.placed):
@@ -357,7 +492,8 @@ class FormationsController:
                                                obs.grid[action.cell[0]][action.cell[1]],
                                                action.family, action.cell,
                                                "依攻略拖曳塔塔至網格",
-                                               destination=action.destination)
+                                               destination=action.destination,
+                                               form=self._card_form(card))
         elif action.name == "auto_toggle":
             if obs.auto_battle is True:
                 self.pending = None
@@ -387,6 +523,8 @@ class FormationsController:
                 cooldown = .35
         self.next_action_at = now + cooldown
         self.reason = action.reason
+        if action.name in ('clear', 'place', 'stage', 'relocate'):
+            self.verification_current = False
         if action.name in ("water", "fire", "grass", "rock", "lightning"):
             self.filter = action.name
             self.reset_swipes = 1 if self.direct_drag else 2
@@ -399,3 +537,5 @@ class FormationsController:
             self.started += 1
             self.battle_stage = self.stage
             self.result_seen = self.battle_seen = False
+        elif action.name == 'retry' and self.manual_intervention:
+            self._manual_retry_sent = True

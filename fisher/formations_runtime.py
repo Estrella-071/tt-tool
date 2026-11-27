@@ -16,6 +16,33 @@ from .phone_runtime import PhoneRunner
 
 
 class FormationsRunner(PhoneRunner):
+    def _session_stats(self, controller, now):
+        ended_at = getattr(self, '_session_ended_at', None)
+        stopped_at = ended_at if ended_at is not None else self.paused_at
+        elapsed = 0.
+        if controller.session_at is not None:
+            elapsed = max(0., (stopped_at if stopped_at is not None else now)-controller.session_at)
+        return {
+            'start_stage': list(controller.session_start_stage) if controller.session_start_stage else None,
+            'current_stage': list(controller.confirmed_stage) if controller.confirmed_stage else None,
+            'cleared': controller.completed, 'elapsed_s': elapsed,
+            'running': self.active.is_set() and controller.session_at is not None,
+            'waiting_for_manual': getattr(controller, 'manual_intervention', False),
+        }
+
+    @staticmethod
+    def _formation_details(guide, controller):
+        stage = controller.confirmed_stage
+        if stage is None:
+            return None
+        details = guide.formation_details(
+            *stage, observed_forms=dict(controller.observed_forms),
+            verified_placements={family: dict(value) for family, value in controller.verified_placements.items()},
+            applied_stage=controller.verified_stage)
+        details['verification_current'] = controller.verification_current
+        details['waiting_for_manual'] = getattr(controller, 'manual_intervention', False)
+        return details
+
     def preview_snapshot(self):
         """Read the newest decoded image independently of recognition or input.
 
@@ -115,12 +142,17 @@ class FormationsRunner(PhoneRunner):
                 self._pause(arg)
                 controller.invalidate()
                 if name == "end":
+                    if getattr(self, '_session_ended_at', None) is None:
+                        self._session_ended_at = (self.paused_at if self.paused_at is not None
+                                                  else time.perf_counter())
                     self.session_started.clear()
                     self.paused_at = None
             elif name == "start" and not self.active.is_set():
                 self.observe_only = bool(arg)
                 if not self.session_started.is_set():
                     controller.reset()
+                    controller.session_at = time.perf_counter()
+                    self._session_ended_at = None
                     self.session_started.set()
                 elif self.paused_at is not None and controller.session_at is not None:
                     controller.session_at += time.perf_counter() - self.paused_at
@@ -139,6 +171,7 @@ class FormationsRunner(PhoneRunner):
 
     def _run(self):
         self._input_completed_at = 0.
+        self._session_ended_at = None
         sequence = 0
         last_frame = None
         obs = None
@@ -152,6 +185,10 @@ class FormationsRunner(PhoneRunner):
         reconnects = 0
         coverage_stage = None
         coverage = None
+        details_key = None
+        details = None
+        inventory_read = False
+        last_manual = False
         gestures_ready = False
         try:
             guide = FormationGuide()
@@ -198,6 +235,7 @@ class FormationsRunner(PhoneRunner):
                     sequence = 0
                     last_frame = obs = None
                     times.clear()
+                    inventory_read = False
                     started = time.perf_counter()
                     reconnect_at = started + min(2 ** min(reconnects, 3), 8)
                     continue
@@ -219,9 +257,17 @@ class FormationsRunner(PhoneRunner):
                     # and dimming change the portrait after every placement;
                     # recognize only selectable portraits, keeping live bounds
                     # and equipped flags for every card.
-                    obs = detector.detect(raw, recognize_equipped=False)
+                    manual = getattr(controller, 'manual_intervention', False)
+                    if manual and not last_manual:
+                        inventory_read = False
+                    last_manual = manual
+                    read_equipped = not inventory_read and (not self.active.is_set() or manual)
+                    obs = detector.detect(raw, recognize_equipped=read_equipped)
+                    if read_equipped and obs.state == 'PREP':
+                        inventory_read = True
                     pending = controller.pending
-                    if (pending is not None and pending.name in ("place", "stage", "relocate")
+                    if (self.active.is_set() and pending is not None
+                            and pending.name in ("place", "stage", "relocate")
                             and obs.state == "PREP"):
                         matched = detector.placement_present(raw, pending.family, *pending.cell)
                         values = vars(obs).copy()
@@ -237,9 +283,13 @@ class FormationsRunner(PhoneRunner):
                     if self.foreground_recovered.is_set():
                         self.foreground_recovered.clear()
                         controller.invalidate()
+                        inventory_read = False
                     if self.active.is_set() and self.foreground_ready(now):
                         if frame.captured_at > self._input_completed_at + .20:
+                            was_manual = getattr(controller, 'manual_intervention', False)
                             action = controller.observe(obs, now)
+                            if was_manual or getattr(controller, 'manual_intervention', False):
+                                self.status = controller.reason
                             if action is not None:
                                 if action.pause:
                                     self._pause(action.reason)
@@ -263,6 +313,15 @@ class FormationsRunner(PhoneRunner):
                         coverage = (guide.chapter_coverage(*confirmed_stage)
                                     if confirmed_stage is not None else None)
                         coverage_stage = confirmed_stage
+                    current_details_key = (
+                        confirmed_stage, tuple(sorted(controller.observed_forms.items())),
+                        tuple((family, value['row'], value['column'], value.get('form'))
+                              for family, value in sorted(controller.verified_placements.items())),
+                        controller.verified_stage, controller.verification_current,
+                        getattr(controller, 'manual_intervention', False))
+                    if current_details_key != details_key:
+                        details = self._formation_details(guide, controller)
+                        details_key = current_details_key
                     reason = controller.reason
                     if self.active.is_set() and not self.foreground_ready(now):
                         reason = "等待遊戲恢復前景"
@@ -277,6 +336,8 @@ class FormationsRunner(PhoneRunner):
                                "fps": fps, "capture_fps": self.capture.fps(now),
                                "recognition_at": recognition_at,
                                "guide_coverage": coverage,
+                               "formation_details": details,
+                               "session_stats": self._session_stats(controller, now),
                                "age_ms": (now - last_frame.captured_at) * 1000,
                                "image": last_frame.image if self.preview.is_set() else None})
                     last_ui = now

@@ -210,8 +210,9 @@ class FormationVisionTests(unittest.TestCase):
                 alpha = source[:, :, 3:] / 255.
                 background = np.full(source[:, :, :3].shape, (67, 140, 195), np.uint8)
                 image = (source[:, :, :3]*alpha + background*(1-alpha)).astype(np.uint8)
-                family, _, score = self.detector._recognise_card(image)
+                family, form, score = self.detector._recognise_card(image)
                 self.assertEqual(family, 'dewgrub')
+                self.assertEqual(form, unit['form'] + (':glitter' if unit['glitter'] else ''))
                 self.assertGreaterEqual(score, .7)
 
     def test_last_placement_is_checked_in_requested_cell(self):
@@ -229,6 +230,34 @@ class FormationVisionTests(unittest.TestCase):
             with self.subTest(row=row, column=column):
                 self.assertFalse(self.detector.placement_present(image, 'shellshy', row, column))
         self.assertFalse(self.detector.placement_present(image, 'maskfry', 1, 4))
+
+    def test_compressed_zapooch_placement_retries_features_without_relaxing_cell_checks(self):
+        # Real 27-25 placement at 720x1602; unrelated pixels outside the board
+        # region are removed while the original coordinates remain unchanged.
+        image = read_image(FIXTURES / 'zapooch_placed.png')
+        for quality in (95, 85):
+            with self.subTest(quality=quality):
+                encoded_ok, encoded = cv2.imencode(
+                    '.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, quality])
+                self.assertTrue(encoded_ok)
+                compressed = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+                with patch.object(self.detector, 'placement_sift',
+                                  wraps=self.detector.placement_sift) as fallback:
+                    self.assertTrue(self.detector.placement_present(compressed, 'zapup', 3, 0))
+                    fallback.detectAndCompute.assert_called_once()
+                for row, column in ((2, 0), (4, 0), (3, 1), (2, 1), (4, 1)):
+                    with self.subTest(row=row, column=column):
+                        self.assertFalse(self.detector.placement_present(
+                            compressed, 'zapup', row, column))
+                for family in ('zappur', 'voltfawn', 'funglet', 'shellshy'):
+                    with self.subTest(family=family):
+                        self.assertFalse(self.detector.placement_present(compressed, family, 3, 0))
+
+    def test_confirmed_placement_does_not_run_feature_fallback(self):
+        with patch.object(self.detector, 'placement_sift',
+                          wraps=self.detector.placement_sift) as fallback:
+            self.assertTrue(self.detector.placement_present(self.image('one'), 'dewgrub', 0, 0))
+            fallback.detectAndCompute.assert_not_called()
 
 
 if __name__ == '__main__':
