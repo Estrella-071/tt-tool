@@ -24,6 +24,7 @@ from fisher.i18n import LANGUAGE_OPTIONS, translate
 from fisher.maintenance import Maintenance
 from fisher.ruins import RuinsController
 from fisher.ruins_runtime import RuinsRunner
+from fisher.formations_runtime import FormationsRunner
 from fisher.visual_settings import VisualSettingsDialog
 
 APP_USER_MODEL_ID = 'Estrella071.tt-tool'
@@ -235,10 +236,10 @@ class FishingWindow(QtWidgets.QMainWindow):
     SCAN_ACTION = 1
     TOOLS_ACTION = 2
 
-    def __init__(self, mode='fishing', start_after_connect=False, *, install_root=None):
+    def __init__(self, mode=None, start_after_connect=False, *, install_root=None):
         super().__init__(); self.setWindowTitle('tt tool · 手機活動助手');self.setMinimumSize(680,600);self.setMaximumSize(3840,2160);screen=QtWidgets.QApplication.primaryScreen().availableGeometry();self.resize(min(1180,screen.width()-40),min(900,screen.height()-40))
         self.setWindowFlags(QtCore.Qt.WindowType.FramelessWindowHint | QtCore.Qt.WindowType.Window);self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground);self.drag_pos=None;self.last_headline='';self.window_expanded=False;self.restore_rect=None
-        self.mode=mode if mode in ('fishing','ruins') else 'fishing';self.runner=None;self.devices=[];self.q=queue.SimpleQueue();self.busy=False;self.adb_path='adb';self.frame=None;self.zoom_dialog=None;self.zoom_preview=None;self.auto_connect=True;self.pending_start=start_after_connect
+        self.mode=mode if mode in ('fishing','ruins','formations') else 'fishing';self.runner=None;self.devices=[];self.q=queue.SimpleQueue();self.busy=False;self.adb_path='adb';self.frame=None;self.zoom_dialog=None;self.zoom_preview=None;self.auto_connect=True;self.pending_start=start_after_connect
         self.saved=validate_phone_settings(dict(PHONE_DEFAULTS));self.settings_path=DATA_ROOT/'phone_settings.json';self.language_path=DATA_ROOT/'tt_tool_ui.json';self.language='zh_TW';self._last_messages=None
         self.ffmpeg_path = 'ffmpeg'
         self.connection_diagnostic = ''
@@ -257,6 +258,8 @@ class FishingWindow(QtWidgets.QMainWindow):
                     setattr(self, key, custom)
         except (OSError,ValueError,TypeError,AttributeError):
             self.ui_preferences = {}
+        if mode is None and self.ui_preferences.get('activity') in ('fishing', 'ruins', 'formations'):
+            self.mode = self.ui_preferences['activity']
         self.draft_settings=deepcopy(self.saved);self.pending_profile_reset=set()
         self.window_fade = QtCore.QPropertyAnimation(self, b'windowOpacity', self)
         self.window_fade.finished.connect(self.finish_window_fade)
@@ -307,11 +310,17 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.preview=AnimatedSwitch(self.tr('顯示手機預覽'));self.preview.setProperty('i18n_source','顯示手機預覽');self.preview.setChecked(True);self.preview.toggled.connect(self.toggle_preview);ll.addWidget(self.preview);ll.addWidget(self.label('點擊畫面可放大','muted'));body.addWidget(left,1)
         right=self.right=self.card();right_layout=QtWidgets.QVBoxLayout(right);right_layout.setContentsMargins(28,26,28,24);right_layout.setSpacing(10)
         right_scroll=self.right_scroll=QtWidgets.QScrollArea();right_scroll.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding,QtWidgets.QSizePolicy.Policy.Ignored);right_scroll.setMinimumSize(0,0);right_scroll.setWidgetResizable(True);right_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff);right_scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOn);right_content=QtWidgets.QWidget();outer=QtWidgets.QVBoxLayout(right_content);outer.setContentsMargins(0,0,8,0);outer.setSpacing(7);right_scroll.setWidget(right_content);right_layout.addWidget(right_scroll,1)
-        mode_line=QtWidgets.QHBoxLayout();mode_line.setSpacing(8)
+        mode_line=QtWidgets.QGridLayout();mode_line.setSpacing(8)
         self.fishing_mode=self.button('釣魚',lambda:self.switch_mode('fishing'));self.ruins_mode=self.button('遺跡探險',lambda:self.switch_mode('ruins'))
-        mode_line.addWidget(self.fishing_mode);mode_line.addWidget(self.ruins_mode);mode_line.addStretch();outer.addLayout(mode_line)
+        self.formations_mode = self.button('主線推關', lambda: self.switch_mode('formations'))
+        mode_line.addWidget(self.fishing_mode, 0, 0)
+        mode_line.addWidget(self.ruins_mode, 0, 1)
+        mode_line.addWidget(self.formations_mode, 1, 0, 1, 2)
+        mode_line.setColumnStretch(0, 1);mode_line.setColumnStretch(1, 1);outer.addLayout(mode_line)
         self.title_spacer=QtWidgets.QSpacerItem(0,30,QtWidgets.QSizePolicy.Policy.Minimum,QtWidgets.QSizePolicy.Policy.Fixed);outer.addItem(self.title_spacer);self.control_title=self.label('釣魚控制','controlTitle');outer.addWidget(self.control_title)
         self.mode_summary=self.label('','controlSubtitle');outer.addWidget(self.mode_summary)
+        self.formations_source = self.button('攻略來源 ↗', self.open_formations_source)
+        self.formations_source.setToolTip('Critter Formations · critterformations.com')
         self.update_mode_summary()
         outer.addSpacing(20);controls=QtWidgets.QHBoxLayout();controls.setSpacing(12);self.start_btn=self.button('開始釣魚',self.toggle_fishing,'fishingPrimary');self.pause_btn=self.button('結束  Esc',self.end,'fishingSecondary');controls.addWidget(self.start_btn,2);controls.addWidget(self.pause_btn,1);outer.addLayout(controls)
         outer.addSpacing(12)
@@ -321,6 +330,7 @@ class FishingWindow(QtWidgets.QMainWindow):
         for title,attr in [('下鉤','cast_count'),('結算','result_count')]:
             card=QtWidgets.QFrame();card.setObjectName('stat');layout=QtWidgets.QVBoxLayout(card);layout.setContentsMargins(20,15,20,15);layout.setSpacing(4);caption=self.label(title,'muted');self.stat_titles.append(caption);layout.addWidget(caption);value=self.label('—','statValue');setattr(self,attr,value);layout.addWidget(value);stats.addWidget(card,1)
         outer.addWidget(self.stats)
+        outer.addWidget(self.formations_source, alignment=QtCore.Qt.AlignmentFlag.AlignLeft)
         self.entrance=QtCore.QParallelAnimationGroup(self)
         self.slide=QtCore.QPropertyAnimation(left,b'maximumWidth',self);self.slide.setStartValue(290);self.slide.setEndValue(360);self.slide.setDuration(850);self.slide.setEasingCurve(QtCore.QEasingCurve.Type.InOutCubic);self.entrance.addAnimation(self.slide)
         self.hero_animation=QtCore.QPropertyAnimation(hero,b'maximumHeight',self);self.hero_animation.setStartValue(120);self.hero_animation.setEndValue(220);self.hero_animation.setDuration(850);self.hero_animation.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic);self.entrance.addAnimation(self.hero_animation);self.entrance.finished.connect(lambda:self.resizeEvent(QtGui.QResizeEvent(self.size(),self.size())));QtCore.QTimer.singleShot(0,self.entrance.start)
@@ -426,6 +436,11 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.update_mode_summary();self.update_action_buttons()
         if self._last_messages is not None:self.show_status(*self._last_messages)
     def update_mode_summary(self):
+        if self.mode == 'formations':
+            source = ('觀察辨識，不操作手機' if self.draft_settings.get('formations_observe_only', False)
+                      else '依攻略重新佈陣並繼續自動戰鬥')
+            self.set_text(self.mode_summary, source)
+            return
         if self.mode == 'ruins':
             normal=self.draft_settings['ruins_normal_threshold'];red=self.draft_settings['ruins_red_threshold']
             self.set_text(self.mode_summary,f'總勝率低於 {normal}% 撤離  ·  紅色寶藏門檻 {red}%')
@@ -435,16 +450,22 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.set_text(self.mode_summary,f'{limit}  ·  {human}')
     def apply_mode(self):
         ruins=self.mode=='ruins'
-        self.set_text(self.control_title,'遺跡探險' if ruins else '釣魚控制')
-        self.fishing_mode.setObjectName('' if ruins else 'modeSelected');self.ruins_mode.setObjectName('modeSelected' if ruins else '')
-        for button in (self.fishing_mode,self.ruins_mode):button.style().unpolish(button);button.style().polish(button)
-        self.set_text(self.stat_titles[0],'已開始' if ruins else '下鉤');self.set_text(self.stat_titles[1],'已完成' if ruins else '結算')
+        formations = self.mode == 'formations'
+        self.set_text(self.control_title, '主線推關' if formations else '遺跡探險' if ruins else '釣魚控制')
+        for name, button in (('fishing', self.fishing_mode), ('ruins', self.ruins_mode),
+                             ('formations', self.formations_mode)):
+            button.setObjectName('modeSelected' if self.mode == name else '')
+            button.style().unpolish(button);button.style().polish(button)
+        self.formations_source.setVisible(formations)
+        self.set_text(self.stat_titles[0], '已開始' if ruins or formations else '下鉤')
+        self.set_text(self.stat_titles[1], '已通關' if formations else '已完成' if ruins else '結算')
         self.update_mode_summary();self.update_action_buttons()
     def switch_mode(self,mode):
-        if mode==self.mode or self.busy:return
+        if mode not in ('fishing', 'ruins', 'formations') or mode==self.mode or self.busy:return
         connected=self.runner is not None
         if connected:self.runner.close();self.runner=None;self.set_connected(False)
         self.pending_start=False;self.mode=mode;self.apply_mode();self.cast_count.setText('—');self.result_count.setText('—')
+        self.save_ui_preference('activity', mode)
         if connected:self.set_text(self.headline,'正在切換模式');self.set_text(self.detail,'重新連線手機。');self.connect_device()
     def set_connected(self,yes):
         self.connect_btn.setVisible(not yes);self.disconnect_btn.setVisible(yes)
@@ -458,7 +479,7 @@ class FishingWindow(QtWidgets.QMainWindow):
         connected=self.runner is not None;active=connected and self.runner.active.is_set()
         session=connected and self.runner.session_started.is_set()
         ready=connected and self.runner.ready.is_set()
-        task='探險' if self.mode=='ruins' else '釣魚'
+        task='推關' if self.mode == 'formations' else '探險' if self.mode=='ruins' else '釣魚'
         text=('暫停' if active else '繼續' if session else '開始')+task
         for button in (self.start_btn,self.compact_start):button.setEnabled(bool(active or ready));self.set_text(button,text)
         for button in (self.pause_btn,self.compact_pause):button.setEnabled(bool(active or session))
@@ -477,6 +498,9 @@ class FishingWindow(QtWidgets.QMainWindow):
     def save(self):
         cfg=self.settings();tmp=self.settings_path.with_suffix('.tmp');tmp.write_text(json.dumps(cfg,ensure_ascii=False,indent=2),encoding='utf-8');tmp.replace(self.settings_path);self.saved=deepcopy(cfg);return cfg
     def open_settings(self):
+        if self.mode == 'formations':
+            self.open_formations_settings()
+            return
         image=self.frame
         if self.runner:
             frame,_=self.runner.capture.snapshot()
@@ -493,6 +517,72 @@ class FishingWindow(QtWidgets.QMainWindow):
         elif reset_calibration:
             self.pending_profile_reset.add(self.mode)
         self.set_text(self.detail,'設定已儲存並套用。' if self.runner else '設定已儲存，連線後套用。')
+    def open_formations_source(self):
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl('https://critterformations.com/'))
+
+    def formations_settings_dialog(self):
+        dialog, content = self.maintenance.panel('主線推關設定', width=540)
+        settings = self.settings()
+        description = self.label('四種等級外觀視為同一塔塔；缺少攻略或無法確認佈陣時暫停。')
+        content.addWidget(description)
+        observe = QtWidgets.QCheckBox(self.tr('觀察辨識，不操作手機'))
+        observe.setChecked(settings.get('formations_observe_only', False))
+        content.addWidget(observe)
+        continuous = QtWidgets.QCheckBox(self.tr('持續推關'))
+        continuous.setChecked(settings['continuous'])
+        content.addWidget(continuous)
+        fields = {}
+        form = QtWidgets.QFormLayout()
+        form.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        for key, label, minimum, maximum in (
+                ('max_casts', '佈陣後挑戰次數上限', 1, 10000),
+                ('max_session_minutes', '時間上限（分鐘）', 1, 1440),
+                ('formations_retry_limit', '同一攻略失敗後重試次數', 0, 10)):
+            field = QtWidgets.QSpinBox()
+            field.setRange(minimum, maximum)
+            field.setValue(int(settings.get(key, 0)))
+            field.setAccessibleName(self.tr(label))
+            form.addRow(self.tr(label), field)
+            fields[key] = field
+        content.addLayout(form)
+        content.addWidget(self.label('重試設為 0 時，同一關套用攻略後失敗即暫停。', 'muted'))
+        content.addWidget(self.label('暫停或結束只會停止工具操作；已開啟的遊戲內自動戰鬥仍會繼續。', 'muted'))
+
+        def update_limits(checked):
+            fields['max_casts'].setEnabled(not checked)
+            fields['max_session_minutes'].setEnabled(not checked)
+
+        continuous.toggled.connect(update_limits)
+        update_limits(continuous.isChecked())
+        controls = QtWidgets.QHBoxLayout()
+        controls.addStretch()
+        controls.addWidget(self.button('取消', dialog.reject))
+        controls.addWidget(self.button('儲存並立即套用', dialog.accept, 'primary'))
+        content.addLayout(controls)
+        return dialog, observe, continuous, fields
+
+    def open_formations_settings(self):
+        dialog, observe, continuous, fields = self.formations_settings_dialog()
+        try:
+            if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+                return
+            settings = self.settings()
+            settings['formations_observe_only'] = observe.isChecked()
+            settings['continuous'] = continuous.isChecked()
+            for key, field in fields.items():
+                settings[key] = field.value()
+            self.apply_settings(settings)
+            self.save()
+            if self.runner:
+                self.runner.reconfigure(self.draft_settings)
+            self.set_text(self.detail, '設定已儲存並套用。' if self.runner else '設定已儲存，連線後套用。')
+        except (OSError, ValueError, TypeError) as exc:
+            self.set_text(self.detail, str(exc))
+        finally:
+            dialog.deleteLater()
+
+    def observe_requested(self):
+        return self.mode == 'formations' and self.draft_settings.get('formations_observe_only', False)
     def background(self,fn,done):
         if self.busy:return
         self.busy=True;self.connect_btn.setEnabled(False)
@@ -581,7 +671,8 @@ class FishingWindow(QtWidgets.QMainWindow):
             if self.mode in self.pending_profile_reset:
                 DeviceProfileStore().clear(serial, shape, self.mode, cfg['crop'])
                 self.pending_profile_reset.discard(self.mode)
-            runner_type = RuinsRunner if self.mode == 'ruins' else PhoneRunner
+            runner_type = {'fishing': PhoneRunner, 'ruins': RuinsRunner,
+                           'formations': FormationsRunner}[self.mode]
             self.runner = runner_type(self.adb_path, serial, cfg, shape, ffmpeg=self.ffmpeg_path)
             self.clear_preview('等待手機畫面')
             self.runner.full_preview.set()
@@ -597,11 +688,11 @@ class FishingWindow(QtWidgets.QMainWindow):
     def start(self):
         if not self.runner or not self.runner.ready.is_set() or self.runner.active.is_set():return
         if self.runner.session_started.is_set():
-            self.runner.arm(False);return
+            self.runner.arm(self.observe_requested());return
         try:cfg=self.save()
         except (ValueError,OSError) as exc:self.set_text(self.detail,str(exc));return
         if cfg!=self.runner.settings:self.runner.reconfigure(cfg)
-        self.runner.arm(False)
+        self.runner.arm(self.observe_requested())
     def pause(self):
         if self.runner:self.runner.pause();self.set_text(self.headline,'已暫停')
     def end(self):
@@ -810,7 +901,7 @@ class FishingWindow(QtWidgets.QMainWindow):
             return
         if self.pending_start and self.runner.ready.is_set():
             self.pending_start = False
-            self.runner.arm(False)
+            self.runner.arm(self.observe_requested())
         self.show_status(latest['status'],latest['state'],latest['reason'])
         if latest['image'] is not None and self.preview.isChecked():
             img=latest['image'];self.frame=img;qimg=QtGui.QImage(img.data,img.shape[1],img.shape[0],img.strides[0],QtGui.QImage.Format.Format_BGR888).copy()
@@ -974,13 +1065,14 @@ def main(icon_path=None, *, install_root=None):
     if sys.platform == 'win32':
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
-    app = QtWidgets.QApplication([arg for arg in sys.argv if arg not in ('--ruins', '--start')])
+    app = QtWidgets.QApplication([arg for arg in sys.argv if arg not in ('--ruins', '--formations', '--start')])
     app.setStyleSheet(STYLE)
     if icon_path is None:
         icon_path = Path(__file__).resolve().parent / 'packaging/tt-tool.ico'
     if Path(icon_path).is_file():
         app.setWindowIcon(QtGui.QIcon(str(icon_path)))
-    window = FishingWindow('ruins' if '--ruins' in sys.argv else 'fishing', '--start' in sys.argv, install_root=install_root)
+    mode = 'formations' if '--formations' in sys.argv else 'ruins' if '--ruins' in sys.argv else None
+    window = FishingWindow(mode, '--start' in sys.argv, install_root=install_root)
     if sys.platform == 'win32' and install_root is not None and not watch_installer_close_request(app, window):
         return
     window.show()

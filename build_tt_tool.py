@@ -21,6 +21,7 @@ PHONE_MODULES = (
     "project", "ruins", "updater",
     "ruins_battle_result", "ruins_chest", "ruins_diagnostics", "ruins_geometry",
     "ruins_odds", "ruins_runtime", "speed", "templates", "vision", "visual_settings",
+    "formations_data", "formations_vision", "formations_controller", "formations_runtime",
 )
 
 
@@ -60,6 +61,14 @@ def copy_payload(payload, cache):
         target.mkdir(parents=True)
         for source in (ROOT / folder).glob("*.png"):
             shutil.copyfile(source, target / source.name)
+    formations = ROOT / 'assets' / 'formations'
+    for pattern in ('guide.json', 'README.md', 'units/**/*.png', 'ui/**/*.png'):
+        for source in formations.glob(pattern):
+            if source.is_symlink() or not source.resolve().is_relative_to(formations.resolve()):
+                raise ValueError('Formation assets must remain inside assets/formations')
+            destination = app / source.relative_to(ROOT)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, destination)
     for source in ("LICENSE", "NOTICE.md", "docs/THIRD-PARTY.md"):
         destination = payload / source
         destination.parent.mkdir(parents=True, exist_ok=True)

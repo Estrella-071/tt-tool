@@ -8,6 +8,11 @@ from .config import DEFAULTS, ROOT, validate_config
 from .templates import TEMPLATE_DEFINITIONS
 
 PUBLIC_FILES = (
+    "fisher/formations_data.py", "fisher/formations_vision.py",
+    "fisher/formations_controller.py", "fisher/formations_runtime.py",
+    "tests/test_formations_data.py", "tests/test_formations_vision.py",
+    "tests/test_formations_controller.py", "tests/test_formations_runtime.py",
+    "tools/import_formations.py",
     "fisher/ruins.py", "fisher/ruins_runtime.py", "fisher/ruins_geometry.py", "fisher/ruins_odds.py", "fisher/ruins_diagnostics.py", "fisher/ruins_battle_result.py", "fisher/ruins_chest.py", "assets/ruins/digits.png", "assets/ruins/lobby_title.png",
     "fisher/device_profiles.py", "fisher/i18n.py", "fisher/visual_settings.py",
     "tests/test_ruins.py", "tests/test_ruins_odds.py", "tests/test_ruins_diagnostics.py", "tests/test_ruins_battle_result.py", "tests/test_ruins_chest.py", "tests/test_device_profiles.py", "tests/test_phone_adaptation.py", "tests/test_i18n.py", "tests/test_visual_settings.py", "tests/assets/ruins/error_dialog.png", "tests/assets/ruins/lobby_stream.png",
@@ -53,7 +58,16 @@ PUBLIC_FILES = (
     f"docs/images/tt-tool/{locale}-{view}.png"
     for locale in ("zh_TW", "en", "ja", "ko")
     for view in ("main", "settings")
-) + tuple(f"assets/templates/{name}.png" for name in TEMPLATE_DEFINITIONS) + tuple(f"tests/assets/ruins/{name}.png" for name in ("lobby", "lobby_multiplier_stream", "advance", "reward", "boss90", "boss45", "boss80", "boss80_stream", "boss80_bonus_stream", "boss90_bonus_stream", "boss70_bonus_stream", "boss55_bonus_stream", "boss55_bonus8_stream", "boss30_bonus_stream", "boss25_bonus8_stream", "boss25_bonus5_stuck", "boss20_stream", "boss20_bonus8_stream", "boss50_red", "milestone", "claim", "victory", "battle_win", "battle_loss", "chest_batch", "chest_confirm", "chest_split"))
+) + tuple(f"assets/templates/{name}.png" for name in TEMPLATE_DEFINITIONS) + tuple(f"tests/assets/ruins/{name}.png" for name in ("lobby", "lobby_multiplier_stream", "advance", "reward", "boss90", "boss45", "boss80", "boss80_stream", "boss80_bonus_stream", "boss90_bonus_stream", "boss70_bonus_stream", "boss55_bonus_stream", "boss55_bonus8_stream", "boss30_bonus_stream", "boss25_bonus8_stream", "boss25_bonus5_stuck", "boss20_stream", "boss20_bonus8_stream", "boss50_red", "milestone", "claim", "victory", "battle_win", "battle_loss", "chest_batch", "chest_confirm", "chest_split")) + tuple(
+    source.relative_to(ROOT).as_posix()
+    for pattern in ('guide.json', 'README.md', 'units/**/*.png', 'ui/**/*.png')
+    for source in sorted((ROOT / 'assets' / 'formations').glob(pattern))
+) + tuple(
+    f'tests/assets/formations/{name}.jpg'
+    for name in ('auto_off', 'battle', 'begin', 'boss_prep', 'clear', 'home', 'loss', 'map',
+                 'map_retry', 'native_map', 'one', 'prep', 'progress_reward', 'rarity_cards', 'scroll',
+                 'shellshy_placed', 'stage55', 'water', 'win')
+)
 
 
 def source_payloads(root=ROOT):

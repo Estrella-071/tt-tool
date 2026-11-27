@@ -2,7 +2,7 @@
 
 [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-tt tool is a Windows companion for fishing and Ruins Adventure in Clash of Critters on Android. It previews the phone over USB and recognizes activity screens locally. Phone input begins after you select an activity and start a session.
+tt tool is a Windows companion for fishing, Ruins Adventure and main stages in Clash of Critters on Android. It previews the phone over USB and recognizes activity screens locally. Phone input begins after you select an activity and start a session.
 
 **[Download the Windows x64 installer](https://github.com/Estrella-071/tt-tool/releases/download/v1.0.6/tt-tool-1.0.6-windows-x64-setup.exe)** · [v1.0.6 release notes and checksums](https://github.com/Estrella-071/tt-tool/releases/tag/v1.0.6)
 
@@ -26,6 +26,14 @@ If you skip both shortcuts, open the **tt tool** shortcut inside the installatio
 ![Ruins settings in English, with a sample crop and touch point on the left and sliders for standard and red treasure thresholds on the right](docs/images/tt-tool/en-settings.png)
 
 *The settings screenshot uses a sample preview. Recognition depends on the phone, stream latency and game layout. See the [ADB mobile guide](docs/ADB.md) for details.*
+
+## Main stage automation (source checkout)
+
+This source checkout adds **Main stages**; the linked v1.0.6 installer predates this feature. Run `python qt_fishing.py --formations`, or choose **Main stages** in the app. Open the game's main stage map or formation screen, then choose **Start stages**.
+
+The tool reads the stage number, looks up the bundled [Critter Formations guide](https://critterformations.com/), recalls the existing team, and drags the required critters from the roster onto the guide's 5×5 grid. All four tier appearances map to the same critter family. After confirming the arrangement, it resumes the game's own auto battle. The game continues through stages until a defeat or boss stop; the tool then reads the actual stage and arranges the guide formation for that stage. At every tenth stage, where the game locks auto battle, the tool starts the boss fight manually and resumes native auto progression when it becomes available again. A guide formation is a reference, and does not guarantee a clear at your team's levels.
+
+**Settings** provides observation without phone input, optional limits on attempts after arranging and session time, and a bounded retry count. A defeat during the game's automatic progression triggers the guide's first attempt for that stage. With retries at the default 0, a defeat after applying that guide to the same stage pauses the session. Missing stage guides, missing critters, or an unconfirmed arrangement also pause the session. Space pauses/resumes; Esc ends the tool session. Pausing or ending tt tool stops its inputs; any active in-game auto battle continues. The bundled guide works offline; its source revision and attribution are recorded in [the data notes](assets/formations/README.md).
 
 ## Updates and maintenance
 

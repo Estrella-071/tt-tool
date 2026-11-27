@@ -1,0 +1,216 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""ADB main-stage runner using the existing connection and foreground guards."""
+from collections import deque
+from types import SimpleNamespace
+import time
+
+import cv2
+
+from .adb import StreamCapture, crop_frame
+from .formations_controller import FormationsController
+from .formations_data import FormationGuide
+from .formations_vision import FormationDetector
+from .phone_runtime import PhoneRunner
+
+
+class FormationsRunner(PhoneRunner):
+    def _create_capture(self):
+        capture = StreamCapture(self.adb, self.shape, self.settings["stream_delay_ms"] / 1000,
+                                self.settings["timing_uncertainty_ms"] / 1000, ffmpeg=self.ffmpeg)
+        # Card portraits and stage digits need more detail than the timing bar.
+        capture.width = min(720, self.shape[1])
+        capture.bitrate = 6000000
+        capture.width -= capture.width % 2
+        capture.height = round(self.shape[0] / self.shape[1] * capture.width / 2) * 2
+        return capture
+
+    def _input_allowed(self, frame):
+        now = time.perf_counter()
+        return (self.active.is_set() and not self.stop.is_set() and not self.observe_only
+                and self.commands.empty() and self.foreground_ready(now)
+                and now - frame.captured_at <= self.settings["max_frame_age"])
+
+    def _send_action(self, action, frame, box):
+        if not self._input_allowed(frame):
+            return False
+        x, y, width, height = box
+
+        def physical(point):
+            fx, fy = point
+            if not (0 < fx < 1 and 0 < fy < 1):
+                raise ValueError("攻略操作位置超出遊戲畫面")
+            return ((x + fx * width) * self.shape[1] / frame.image.shape[1],
+                    (y + fy * height) * self.shape[0] / frame.image.shape[0])
+
+        start = physical(action.point)
+        end = physical(action.end) if action.end is not None else None
+        if not self._input_allowed(frame):
+            return False
+        before = time.perf_counter()
+        try:
+            if end is not None:
+                # Give the game time to pick up a card or board unit before release.
+                placing = action.name in ("place", "stage", "relocate")
+                self.adb.swipe(start, end, 1400 if placing else 450)
+            else:
+                self.adb.tap(*start)
+        except OSError as exc:
+            self.controller.invalidate()
+            self._pause("ADB 操作結果未確認，已暫停：" + str(exc))
+            return False
+        done = time.perf_counter()
+        self.action_ms = (done - before) * 1000
+        self.action_point = action.point
+        self.controller.commit(action, done)
+        self.status = action.reason
+        # Decoded frames buffered before completion cannot acknowledge the input.
+        self._input_completed_at = done
+        return True
+
+    def _controls(self, controller):
+        while not self.commands.empty():
+            name, arg = self.commands.get()
+            if name in ("pause", "end"):
+                self._pause(arg)
+                controller.invalidate()
+                if name == "end":
+                    self.session_started.clear()
+                    self.paused_at = None
+            elif name == "start" and not self.active.is_set():
+                self.observe_only = bool(arg)
+                if not self.session_started.is_set():
+                    controller.reset()
+                    self.session_started.set()
+                elif self.paused_at is not None and controller.session_at is not None:
+                    controller.session_at += time.perf_counter() - self.paused_at
+                controller.invalidate()
+                self.paused_at = None
+                self.active.set()
+                self.status = "觀察測試中 · 不點擊" if self.observe_only else "自動推關中"
+            elif name == "reconfigure":
+                arg.pop("_reset_calibration", None)
+                self.settings = arg
+                controller.reconfigure(arg)
+                self.capture.delay = arg["stream_delay_ms"] / 1000
+                self.capture.uncertainty = arg["timing_uncertainty_ms"] / 1000
+                if self.active.is_set():
+                    self.observe_only = arg["formations_observe_only"]
+
+    def _run(self):
+        self._input_completed_at = 0.
+        sequence = 0
+        last_frame = None
+        obs = None
+        started = time.perf_counter()
+        last_ui = last_scan = 0.
+        times = deque(maxlen=30)
+        reconnect_at = 0.
+        reconnects = 0
+        try:
+            guide = FormationGuide()
+            detector = FormationDetector()
+            controller = self.controller = FormationsController(guide, self.settings)
+            while not self.stop.is_set():
+                self._controls(controller)
+                frame, error = self.capture.snapshot()
+                now = time.perf_counter()
+                failure = self._stream_failure(frame, error, started, now)
+                if failure:
+                    self.ready.clear()
+                    controller.invalidate()
+                    if not failure.retry:
+                        self._fatal_stream(failure)
+                        break
+                    if now < reconnect_at:
+                        self.stop.wait(.1)
+                        continue
+                    reconnects += 1
+                    self.status = f"影像串流中斷，正在重連（第 {reconnects} 次）"
+                    self.emit({"status": self.status, "reason": failure.message,
+                               "state": "連線中斷", "diagnostic": failure.diagnostic,
+                               "casts": controller.started, "results": controller.completed,
+                               "active": self.active.is_set(), "fps": 0., "capture_fps": 0.,
+                               "age_ms": 0., "image": None})
+                    self.capture.close()
+                    self.capture.thread.join(timeout=4)
+                    if self.stop.is_set():
+                        break
+                    if self.capture.thread.is_alive():
+                        raise OSError("舊影像串流無法停止，請重新連線")
+                    self.capture = self._create_capture()
+                    self.capture.start()
+                    sequence = 0
+                    last_frame = obs = None
+                    times.clear()
+                    started = time.perf_counter()
+                    reconnect_at = started + min(2 ** min(reconnects, 3), 8)
+                    continue
+                if (frame is not None and frame.sequence != sequence and now - last_scan >= .15
+                        and now - frame.captured_at <= self.settings["max_frame_age"]):
+                    sequence = frame.sequence
+                    if tuple(frame.image.shape[:2]) != (self.capture.height, self.capture.width):
+                        raise OSError("手機方向或解析度改變，請重新連線")
+                    raw, box = crop_frame(frame.image, self.settings["crop"])
+                    obs = detector.detect(raw)
+                    pending = controller.pending
+                    if (pending is not None and pending.name in ("place", "stage", "relocate")
+                            and obs.state == "PREP"):
+                        matched = detector.placement_present(raw, pending.family, *pending.cell)
+                        values = vars(obs).copy()
+                        values["placement"] = (pending.family, *pending.cell) if matched else None
+                        obs = SimpleNamespace(**values)
+                    now = time.perf_counter()
+                    last_frame = frame
+                    last_scan = now
+                    reconnects = 0
+                    times.append(frame.received_at)
+                    active_message = "觀察測試中 · 不點擊" if self.observe_only else "自動推關中"
+                    self._usable_frame(now, "畫面已就緒，可以開始推關。", active_message)
+                    if self.foreground_recovered.is_set():
+                        self.foreground_recovered.clear()
+                        controller.invalidate()
+                    if self.active.is_set() and self.foreground_ready(now):
+                        if frame.captured_at > self._input_completed_at + .20:
+                            action = controller.observe(obs, now)
+                            if action is not None:
+                                if action.pause:
+                                    self._pause(action.reason)
+                                elif self.observe_only:
+                                    self.status = "觀察測試中 · 不點擊"
+                                else:
+                                    self._send_action(action, frame, box)
+                    elif self.active.is_set():
+                        controller.invalidate()
+                now = time.perf_counter()
+                if last_frame is not None and obs is not None and now - last_ui >= .15:
+                    display_stage = (controller.battle_stage if obs.state == "BATTLE"
+                                     and controller.battle_stage is not None else obs.stage)
+                    stage_text = f"{display_stage[0]}-{display_stage[1]}" if display_stage else ""
+                    reason = controller.reason
+                    if self.active.is_set() and not self.foreground_ready(now):
+                        reason = "等待遊戲恢復前景"
+                    elif stage_text:
+                        reason = stage_text + " · " + reason
+                    fps = ((len(times) - 1) / (times[-1] - times[0])
+                           if len(times) > 1 and times[-1] > times[0] else 0.)
+                    self.emit({"status": self.status,
+                               "state": controller.LABELS.get(obs.state, "等待確認畫面"),
+                               "reason": reason, "casts": controller.started,
+                               "results": controller.completed, "active": self.active.is_set(),
+                               "fps": fps, "capture_fps": self.capture.fps(now),
+                               "age_ms": (now - last_frame.captured_at) * 1000,
+                               "image": last_frame.image if self.preview.is_set() else None})
+                    last_ui = now
+                self.capture.available.wait(.025)
+        except (OSError, ValueError, KeyError, cv2.error) as exc:
+            self._pause(str(exc))
+            self.emit({"error": str(exc), "fatal": True})
+        except Exception as exc:
+            self._pause(str(exc))
+            self.emit({"error": "推關工作階段停止：" + str(exc), "fatal": True})
+        finally:
+            self.active.clear()
+            self.ready.clear()
+            self.capture.close()
+            self.adb.close()
+            self.capture.thread.join(timeout=4)

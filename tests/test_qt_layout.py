@@ -19,6 +19,10 @@ class QtLayoutTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app=QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         cls.app.setQuitOnLastWindowClosed(False)
+        # The Windows offscreen plugin does not enumerate installed fonts.
+        if os.name == 'nt' and not QtGui.QFontDatabase.families():
+            for name in ('msjh.ttc', 'msjhbd.ttc', 'segoeui.ttf', 'segoeuib.ttf'):
+                QtGui.QFontDatabase.addApplicationFont(str(Path(os.environ['WINDIR']) / 'Fonts' / name))
     def setUp(self):
         self.real_refresh=FishingWindow.refresh
         self.refresh=patch.object(FishingWindow,'refresh',lambda _:None);self.refresh.start()
@@ -176,6 +180,58 @@ class QtLayoutTests(unittest.TestCase):
         self.w.runner=None;self.w.switch_mode('fishing')
         self.assertEqual(self.w.control_title.text(),'釣魚控制')
         self.assertFalse(self.w.advanced_toggle.isHidden())
+
+    def test_main_stage_mode_uses_own_controls_and_persists_selection(self):
+        self.w.switch_mode('formations')
+        self.assertEqual(self.w.mode, 'formations')
+        self.assertEqual(self.w.control_title.text(), '主線推關')
+        self.assertEqual(self.w.stat_titles[1].text(), '已通關')
+        self.assertEqual(self.w.formations_mode.objectName(), 'modeSelected')
+        self.assertTrue(self.w.formations_source.isVisible())
+        saved = json.loads(self.w.language_path.read_text(encoding='utf-8'))
+        self.assertEqual(saved['activity'], 'formations')
+        self.w.switch_mode('fishing')
+        self.assertFalse(self.w.formations_source.isVisible())
+
+    def test_main_stage_observation_arms_without_phone_input(self):
+        self.w.switch_mode('formations')
+        settings = self.w.settings()
+        settings['formations_observe_only'] = True
+        self.w.apply_settings(settings)
+        runner = Mock()
+        runner.active.is_set.return_value = False
+        runner.session_started.is_set.return_value = False
+        runner.ready.is_set.return_value = True
+        runner.settings = self.w.settings()
+        self.w.runner = runner
+        with patch.object(self.w, 'save', return_value=runner.settings):
+            self.w.start()
+        runner.arm.assert_called_once_with(True)
+        self.w.runner = None
+
+    def test_main_stage_settings_keep_fishing_geometry_and_enable_limits(self):
+        self.w.switch_mode('formations')
+        before = self.w.settings()
+        dialog, observe, continuous, fields = self.w.formations_settings_dialog()
+        self.assertFalse(observe.isChecked())
+        continuous.setChecked(False)
+        self.assertTrue(fields['max_casts'].isEnabled())
+        self.assertTrue(fields['max_session_minutes'].isEnabled())
+        self.assertEqual(fields['formations_retry_limit'].value(), 0)
+        dialog.reject()
+        dialog.deleteLater()
+        self.assertEqual(self.w.settings(), before)
+
+    def test_main_stage_mode_translates_at_compact_width(self):
+        self.w.switch_mode('formations')
+        self.w.resize(700, 650)
+        for language in ('en', 'ja', 'ko'):
+            self.w.set_language(language, persist=False)
+            self.app.processEvents()
+            self.assertNotIn('主線', self.w.control_title.text())
+            self.assertLessEqual(self.w.formations_mode.width(), self.w.right_scroll.viewport().width())
+            self.assertNotIn('開始推關', self.w.start_btn.text())
+        self.w.set_language('zh_TW', persist=False)
 
 
 

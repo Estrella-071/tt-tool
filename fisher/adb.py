@@ -24,6 +24,7 @@ PHONE_DEFAULTS = dict(
     max_frame_age=.6, capture_interval=.01, continuous=True,
     stream_delay_ms=60., timing_uncertainty_ms=12., max_casts=20,
     max_session_minutes=15, result_wait_s=1.0, result_retry_s=.35, humanize=True,
+    formations_observe_only=False, formations_retry_limit=0,
 )
 
 
@@ -33,6 +34,7 @@ LAYOUT_PROFILE_KEYS = (
     'max_casts', 'max_session_minutes', 'result_wait_s', 'result_retry_s', 'humanize',
     'ruins_normal_threshold', 'ruins_red_threshold', 'ruins_tap_interval', 'ruins_tap_max',
     'ruins_points',
+    'formations_observe_only', 'formations_retry_limit',
 )
 
 
@@ -136,6 +138,19 @@ class Adb:
                     return match.group(1)
         raise AdbError("無法確認手機前景 App；請解鎖並開啟遊戲")
 
+    def swipe(self, start, end, duration_ms=550):
+        """Send one bounded drag; callers must verify its result on a new frame."""
+        if (isinstance(duration_ms, bool) or not isinstance(duration_ms, int)
+                or not 100 <= duration_ms <= 1500):
+            raise ValueError("拖曳時間應介於 100 與 1500 毫秒")
+        points = (*start, *end)
+        if (len(points) != 4 or any(isinstance(value, bool)
+                or not isinstance(value, (int, float)) or not math.isfinite(value)
+                or value < 0 or value > 20000 for value in points)):
+            raise ValueError("拖曳位置無效")
+        self.call(["shell", "input", "swipe", *(str(round(value)) for value in points),
+                   str(duration_ms)], timeout=duration_ms / 1000 + 2)
+
     def close(self):
         self.closed.set()
         with self._lock:
@@ -196,6 +211,8 @@ def validate_phone_settings(data, _nested=False):
     cfg.setdefault("ruins_red_threshold", 30)
     cfg.setdefault("ruins_tap_interval", .55)
     cfg.setdefault("ruins_tap_max", 1)
+    cfg.setdefault("formations_observe_only", False)
+    cfg.setdefault("formations_retry_limit", 0)
     # Earlier builds allowed bursts; migrate both stored profiles to one tap.
     if (isinstance(cfg['ruins_tap_max'], (int, float)) and not isinstance(cfg['ruins_tap_max'], bool)
             and math.isfinite(cfg['ruins_tap_max']) and 1 < cfg['ruins_tap_max'] <= 6
@@ -221,6 +238,12 @@ def validate_phone_settings(data, _nested=False):
         raise ValueError("humanize 必須為布林值")
     if not isinstance(cfg.get("continuous"), bool):
         raise ValueError("continuous 必須為布林值")
+    if not isinstance(cfg["formations_observe_only"], bool):
+        raise ValueError("formations_observe_only 必須為布林值")
+    retry_limit = cfg["formations_retry_limit"]
+    if (isinstance(retry_limit, bool) or not isinstance(retry_limit, int)
+            or not 0 <= retry_limit <= 10):
+        raise ValueError("formations_retry_limit 應為 0 至 10 的整數")
     if int(cfg["max_casts"]) != cfg["max_casts"]:
         raise ValueError("下鉤上限必須為整數")
     for key in ("ruins_normal_threshold", "ruins_red_threshold", "ruins_tap_max"):
@@ -352,6 +375,7 @@ class StreamCapture(LatestCapture):
     def __init__(self, adb, physical_shape, stream_delay=.06, uncertainty=.012, *, ffmpeg="ffmpeg"):
         super().__init__(adb)
         self.width = 360
+        self.bitrate = 1500000
         self.height = int(round(physical_shape[0] / physical_shape[1] * self.width / 2) * 2)
         self.delay = stream_delay
         self.uncertainty = uncertainty
@@ -443,7 +467,7 @@ class StreamCapture(LatestCapture):
             # Keep exec-out's binary-safe stdout for the encoded video.
             source = self._spawn("ADB", [self.adb.executable, "-s", self.adb.serial, "exec-out",
                 "screenrecord", "--output-format=h264", "--size", f"{self.width}x{self.height}",
-                "--bit-rate", "1500000", "--time-limit", "0", "-"])
+                "--bit-rate", str(self.bitrate), "--time-limit", "0", "-"])
             if source is None:
                 return
             decoder = self._spawn("FFmpeg", [ffmpeg, "-loglevel", "error", "-probesize", "32",

@@ -98,6 +98,70 @@ _TEXT = {
     '釣魚': ('Fishing', '釣り', '낚시'),
     '探險': ('exploring', '探検', '탐험'),
     '遺跡探險': ('Ruins adventure', '遺跡探検', '유적 탐험'),
+    '主線推關': ('Main stages', 'メインステージ', '메인 스테이지'),
+    '主線推關設定': ('Main stage settings', 'メインステージ設定', '메인 스테이지 설정'),
+    '開始推關': ('Start stages', '攻略を開始', '스테이지 시작'),
+    '暫停推關': ('Pause stages', '攻略を一時停止', '스테이지 일시정지'),
+    '繼續推關': ('Resume stages', '攻略を再開', '스테이지 계속'),
+    '已通關': ('Cleared', 'クリア', '클리어'),
+    '攻略來源 ↗': ('Formation guide ↗', '攻略の出典 ↗', '공략 출처 ↗'),
+    '依攻略重新佈陣並繼續自動戰鬥': ('Rearrange with the guide and resume auto battle', '攻略に沿って再配置し、自動戦闘を再開', '공략에 따라 재배치하고 자동 전투 재개'),
+    '觀察辨識，不操作手機': ('Observe recognition without phone input', '画面を認識するだけで、端末を操作しない', '휴대전화를 조작하지 않고 인식 상태 관찰'),
+    '四種等級外觀視為同一塔塔；缺少攻略或無法確認佈陣時暫停。': (
+        'All four tier appearances count as the same critter. Pauses when a guide is missing or the formation cannot be confirmed.',
+        '4 段階の外見は同じタタとして扱います。攻略がない場合や配置を確認できない場合は一時停止します。',
+        '네 단계의 외형을 같은 타타로 인식합니다. 공략이 없거나 배치를 확인할 수 없으면 일시정지합니다.'),
+    '持續推關': ('Continue through stages', '連続でステージを進める', '스테이지 연속 진행'),
+    '佈陣後挑戰次數上限': ('Attempts after arranging', '配置後の挑戦回数上限', '배치 후 도전 횟수 한도'),
+    '同一攻略失敗後重試次數': ('Retries with the same guide formation', '同じ攻略配置で敗北した後の再試行回数', '같은 공략 배치로 패배한 후 재시도 횟수'),
+    '重試設為 0 時，同一關套用攻略後失敗即暫停。': ('At 0, pause if the guide formation fails on the same stage.', '0 にすると、攻略を配置した同じステージでの敗北時に一時停止します。', '0으로 설정하면 같은 스테이지에서 공략 배치로 패배할 때 일시정지합니다.'),
+    '暫停或結束只會停止工具操作；已開啟的遊戲內自動戰鬥仍會繼續。': (
+        'Pausing or ending tt tool stops its inputs; any active in-game auto battle continues.',
+        '一時停止や終了で止まるのはツールの操作です。ゲーム内で実行中の自動戦闘は続きます。',
+        '일시정지하거나 종료하면 도구의 조작만 멈춥니다. 실행 중인 게임 내 자동 전투는 계속됩니다.'),
+    '自動推關中': ('Auto stage progression', 'ステージを自動攻略中', '스테이지 자동 진행 중'),
+    '畫面已就緒，可以開始推關。': ('Ready to start stages.', 'ステージ攻略を開始できます。', '스테이지를 시작할 수 있습니다.'),
+    '等待確認畫面': ('Waiting to confirm the screen', '画面の確認を待機中', '화면 확인 대기 중'),
+    '遊戲主畫面': ('Game home', 'ゲームホーム', '게임 홈'),
+    '主線地圖': ('Main stage map', 'メインステージマップ', '메인 스테이지 지도'),
+    '主線佈陣': ('Main stage formation', 'メインステージの配置', '메인 스테이지 배치'),
+    '主線戰鬥': ('Main stage battle', 'メインステージの戦闘', '메인 스테이지 전투'),
+    '戰鬥切換中': ('Battle transition', '戦闘に切り替え中', '전투 전환 중'),
+    '挑戰失敗': ('Stage defeated', 'ステージ敗北', '스테이지 패배'),
+    '挑戰成功': ('Stage cleared', 'ステージクリア', '스테이지 클리어'),
+    '推關解鎖獎勵': ('Progress rewards', '進行報酬', '진행 보상'),
+    '關閉推關解鎖獎勵': ('Closing progress rewards', '進行報酬を閉じる', '진행 보상 닫는 중'),
+    '操作按鈕尚未確認，已暫停': ('Control unconfirmed; paused', '操作ボタンを確認できないため一時停止', '조작 버튼을 확인할 수 없어 일시정지'),
+    '已達推關時間上限': ('Stage session time limit reached', 'ステージ攻略の制限時間に到達', '스테이지 진행 시간 한도 도달'),
+    '已達挑戰次數上限': ('Battle limit reached', '戦闘回数の上限に到達', '전투 횟수 한도 도달'),
+    '畫面持續無法確認，已暫停': ('Screen remains unconfirmed; paused', '画面を確認できない状態が続いたため一時停止', '화면을 계속 확인할 수 없어 일시정지'),
+    '等待戰鬥結果': ('Waiting for battle results', '戦闘結果を待機中', '전투 결과 대기 중'),
+    '挑戰失敗，已達重試上限': ('Defeated; retry limit reached', '敗北し、再試行回数の上限に到達', '패배 후 재시도 한도 도달'),
+    '返回佈陣並重新挑戰': ('Returning to formation for a retry', '配置画面に戻って再挑戦', '배치 화면으로 돌아가 재도전'),
+    '前往下一關': ('Continuing to the next stage', '次のステージへ進む', '다음 스테이지로 이동'),
+    '進入主線佈陣': ('Opening the main stage formation', 'メインステージの配置画面を開く', '메인 스테이지 배치 화면 열기'),
+    '無法確認目前關卡，已暫停': ('Current stage unconfirmed; paused', '現在のステージを確認できないため一時停止', '현재 스테이지를 확인할 수 없어 일시정지'),
+    '戰鬥結果尚未確認，已暫停': ('Battle result unconfirmed; paused', '戦闘結果を確認できないため一時停止', '전투 결과를 확인할 수 없어 일시정지'),
+    '等待確認上陣數量': ('Waiting to confirm deployed count', '配置済みの数を確認中', '배치한 타타 수 확인 대기 중'),
+    '撤回目前所有塔塔': ('Recalling all deployed Tatari', '配置済みのタタを全員戻す', '배치한 타타 모두 회수'),
+    '上陣數量與操作記錄不符，已暫停': ('Deployed count differs from recorded input; paused', '配置数が操作記録と一致しないため一時停止', '배치 수가 조작 기록과 달라 일시정지'),
+    '無法確認遊戲自動戰鬥設定，已暫停': ('In-game auto-battle setting unconfirmed; paused', 'ゲーム内の自動戦闘設定を確認できないため一時停止', '게임 내 자동 전투 설정을 확인할 수 없어 일시정지'),
+    '關閉遊戲內自動戰鬥': ('Turning off in-game auto battle', 'ゲーム内の自動戦闘をオフにする', '게임 내 자동 전투 끄기'),
+    '開啟遊戲內自動戰鬥': ('Turning on in-game auto battle', 'ゲーム内の自動戦闘をオンにする', '게임 내 자동 전투 켜기'),
+    '陣型已確認，開始戰鬥': ('Formation confirmed; starting battle', '配置を確認し、戦闘を開始', '배치 확인 후 전투 시작'),
+    '攻略的塔塔屬性尚未確認，已暫停': ('Required Tatari element unconfirmed; paused', '攻略に必要なタタの属性を確認できないため一時停止', '공략에 필요한 타타 속성을 확인할 수 없어 일시정지'),
+    '篩選攻略所需塔塔': ('Filtering for required Tatari', '攻略に必要なタタを絞り込む', '공략에 필요한 타타 필터링'),
+    '將角色欄捲回開頭': ('Returning the roster to its beginning', 'タタ一覧を先頭に戻す', '타타 목록을 처음으로 이동'),
+    '依攻略拖曳塔塔至網格': ('Dragging a Tatari to its guide cell', '攻略に沿ってタタをマスへドラッグ', '공략에 따라 타타를 격자로 드래그'),
+    '尋找攻略所需塔塔': ('Searching for required Tatari', '攻略に必要なタタを探す', '공략에 필요한 타타 찾기'),
+    '操作後畫面未切換，已暫停': ('Screen did not change after input; paused', '操作後に画面が変わらないため一時停止', '조작 후 화면이 바뀌지 않아 일시정지'),
+    '等待操作結果': ('Waiting for input confirmation', '操作結果を待機中', '조작 결과 대기 중'),
+    '等待確認塔塔落點': ('Waiting to confirm Tatari placement', 'タタの配置位置を確認中', '타타 배치 위치 확인 대기 중'),
+    '拖曳後的上陣數量不符，已暫停': ('Deployed count after dragging differs; paused', 'ドラッグ後の配置数が一致しないため一時停止', '드래그 후 배치 수가 달라 일시정지'),
+    '操作結果無法確認，已暫停': ('Input result unconfirmed; paused', '操作結果を確認できないため一時停止', '조작 결과를 확인할 수 없어 일시정지'),
+    '攻略操作位置超出遊戲畫面': ('Formation touch point is outside the game screen', '配置の操作位置がゲーム画面外です', '배치 조작 위치가 게임 화면을 벗어납니다'),
+    'formations_observe_only 必須為布林值': ('Observation setting must be true or false', '観察設定は true または false にしてください', '관찰 설정은 참 또는 거짓이어야 합니다'),
+    'formations_retry_limit 應為 0 至 10 的整數': ('Retry count must be a whole number from 0 to 10', '再試行回数は 0～10 の整数にしてください', '재시도 횟수는 0에서 10 사이의 정수여야 합니다'),
     '釣魚控制': ('Fishing', '釣り', '낚시'),
     '開始釣魚': ('Start fishing', '釣りを開始', '낚시 시작'),
     '暫停釣魚': ('Pause fishing', '釣りを一時停止', '낚시 일시정지'),
@@ -409,6 +473,9 @@ _ALIASES = {
 }
 
 _PREFIXES = {
+    '找不到攻略所需塔塔：': ('Required Tatari not found: ', '攻略に必要なタタが見つかりません：', '공략에 필요한 타타를 찾을 수 없습니다: '),
+    'ADB 操作結果未確認，已暫停：': ('ADB input unconfirmed; paused: ', 'ADB 操作を確認できないため一時停止：', 'ADB 조작을 확인할 수 없어 일시정지: '),
+    '推關工作階段停止：': ('Main stage session stopped: ', 'メインステージ攻略を停止しました：', '메인 스테이지 세션 중지: '),
     'ADB 輸入結果未確認，持續確認畫面：': ('ADB input unconfirmed; checking the screen: ', 'ADB 入力が未確認です。画面を確認中：', 'ADB 입력 결과 미확인. 화면 확인 중: '),
     'ADB 輸入結果未確認，等待畫面確認：': ('ADB input unconfirmed; checking the screen: ', 'ADB 入力が未確認です。画面を確認中：', 'ADB 입력 결과 미확인. 화면 확인 중: '),
     '前景確認中，暫停輸入：': ('Checking foreground; input paused: ', '前面のアプリを確認中。入力を停止：', '포그라운드 확인 중. 입력 일시정지: '),
@@ -446,6 +513,13 @@ def translate(text, language='zh_TW'):
     index = {'en': 0, 'ja': 1, 'ko': 2}[language]
     if text in _TEXT:
         return _TEXT[text][index]
+
+    missing_formation = re.fullmatch(r'攻略未收錄 (\d+)-(\d+)，已暫停', text)
+    if missing_formation:
+        chapter, stage = missing_formation.groups()
+        return (f'No guide for {chapter}-{stage}; paused',
+                f'{chapter}-{stage} の攻略がないため一時停止',
+                f'{chapter}-{stage} 공략이 없어 일시정지')[index]
 
     # Formatting stays outside translatable values so percentages, decimals and
     # device names are never localized by guesswork.

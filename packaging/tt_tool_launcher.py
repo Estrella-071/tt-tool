@@ -20,6 +20,7 @@ def run():
     if "--check" in sys.argv:
         from fisher.phone_vision import PhoneDetector
         from fisher.ruins import RuinsDetector
+        from fisher.formations_vision import FormationDetector
 
         app = qt_fishing.QtWidgets.QApplication([])
         assert app.platformName() == "windows", app.platformName()
@@ -30,6 +31,7 @@ def run():
         app.processEvents()
         PhoneDetector(app_directory / "assets/templates", .68)
         RuinsDetector()
+        FormationDetector()
         window.close()
         print("tt tool Qt Win32 startup OK")
     else:

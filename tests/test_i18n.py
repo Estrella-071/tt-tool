@@ -16,6 +16,12 @@ class LocalizationTests(unittest.TestCase):
     def test_activity_controls_and_visual_settings_have_all_languages(self):
         source = (
             '釣魚', '遺跡探險', '開始釣魚', '暫停釣魚', '繼續探險', '結束  Esc',
+            '主線推關', '主線推關設定', '開始推關', '暫停推關', '繼續推關', '已通關',
+            '攻略來源 ↗', '依攻略重新佈陣並繼續自動戰鬥',
+            '觀察辨識，不操作手機', '持續推關', '佈陣後挑戰次數上限', '同一攻略失敗後重試次數',
+            '重試設為 0 時，同一關套用攻略後失敗即暫停。',
+            '暫停或結束只會停止工具操作；已開啟的遊戲內自動戰鬥仍會繼續。',
+            '四種等級外觀視為同一塔塔；缺少攻略或無法確認佈陣時暫停。',
             '釣魚設定', '遺跡探險設定', '畫面與操作位置',
             '拖曳角落調整遊戲範圍，拖曳圓點調整觸控位置', '尚無手機畫面',
             '釣魚按鈕', '入口', '前進', '寶藏', '結算', '戰鬥', '撤離', '戰鬥結果', '開啟寶箱',
@@ -65,6 +71,18 @@ class LocalizationTests(unittest.TestCase):
         self.assertIn('Fight', translate(status, 'en'))
         self.assertIn('35%', translate('總勝率低於 45% 撤離  ·  紅色寶藏門檻 35%', 'ja'))
         self.assertIn('Retreat', translate('最近首領 勝率未辨明 · 保守撤離', 'en'))
+
+    def test_main_stage_status_preserves_stage_and_family_identifiers(self):
+        for language in ('en', 'ja', 'ko'):
+            missing = translate('攻略未收錄 26-45，已暫停', language)
+            self.assertIn('26-45', missing)
+            self.assertNotIn('攻略未收錄', missing)
+            roster = translate('找不到攻略所需塔塔：tideon', language)
+            self.assertIn('tideon', roster)
+            self.assertNotIn('找不到', roster)
+            status = translate('26-45 · 依攻略拖曳塔塔至網格', language)
+            self.assertIn('26-45', status)
+            self.assertNotIn('依攻略', status)
 
     def test_dynamic_errors_and_device_ids(self):
         source = 'ADB 輸入結果未確認，持續確認畫面：ADB 回應逾時；請檢查 USB 連線與手機授權'
