@@ -428,11 +428,12 @@ class FormationDetector:
                 return True
         return False
 
-    def detect(self, image, *, recognize_equipped=True):
-        """Recognise this frame, optionally skipping already deployed portraits.
+    def detect(self, image, *, recognize_equipped=True, recognize_roster=True):
+        """Recognise this frame, optionally omitting unneeded roster identities.
 
         Equipped flags, geometry and board checks remain fresh in the opt-out
         mode. Only identities that cannot be dragged from the roster are omitted.
+        Disabling the roster entirely still reads the stage, count and controls.
         """
         if image is None or image.ndim != 3 or min(image.shape[:2]) < 100:
             raise ValueError('推關畫面尺寸無效')
@@ -501,7 +502,7 @@ class FormationDetector:
         grid = tuple(tuple((x, y) for x in self.GRID_X) for y in self.GRID_Y)
         return FormationObservation(state, stage,
                                     self._roster(larger, recognize_equipped=recognize_equipped)
-                                    if state == 'PREP' else (),
+                                    if state == 'PREP' and recognize_roster else (),
                                     targets, grid,
                                     self._count(larger) if state == 'PREP' else None,
                                     confidence, auto_battle, auto_locked)

@@ -262,10 +262,18 @@ class FormationsRunner(PhoneRunner):
                         inventory_read = False
                     last_manual = manual
                     read_equipped = not inventory_read and (not self.active.is_set() or manual)
-                    obs = detector.detect(raw, recognize_equipped=read_equipped)
+                    pending = controller.pending
+                    # Clearing needs only the counter and controls. Recognizing
+                    # every newly bright portrait here delays the receipt and
+                    # can make the frame too old to send the next filter tap.
+                    read_roster = (not self.active.is_set() or manual
+                                   or (not controller.clear_required and controller.filter is not None
+                                       and (pending is None or pending.name not in
+                                            ('clear', 'auto_toggle', 'start'))))
+                    obs = detector.detect(raw, recognize_equipped=read_equipped,
+                                          recognize_roster=read_roster)
                     if read_equipped and obs.state == 'PREP':
                         inventory_read = True
-                    pending = controller.pending
                     if (self.active.is_set() and pending is not None
                             and pending.name in ("place", "stage", "relocate")
                             and obs.state == "PREP"):

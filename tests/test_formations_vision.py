@@ -47,6 +47,17 @@ class FormationVisionTests(unittest.TestCase):
         image[85:150, 200:400] = 0
         self.assertIsNone(self.detector.detect(image).stage)
 
+    def test_control_only_preparation_keeps_count_and_controls_without_portrait_matching(self):
+        image = self.image('prep')
+        full = self.detector.detect(image)
+        with patch.object(self.detector, '_roster', side_effect=AssertionError('unneeded portraits')):
+            controls = self.detector.detect(image, recognize_roster=False)
+        self.assertEqual((controls.state, controls.stage, controls.unit_count),
+                         (full.state, full.stage, full.unit_count))
+        self.assertEqual(controls.targets, full.targets)
+        self.assertEqual(controls.auto_battle, full.auto_battle)
+        self.assertFalse(controls.roster)
+
     def test_native_map_travel_has_no_start_action_without_button(self):
         obs = self.detector.detect(self.image('native_map'))
         self.assertEqual(obs.state, 'TRANSITION')

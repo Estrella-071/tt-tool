@@ -200,7 +200,12 @@ class RuntimeTests(unittest.TestCase):
         self.runner.active.clear()
         self.runner.capture = Mock()
         self.runner.capture.width, self.runner.capture.height = 720, 1602
-        self.runner.capture.snapshot.return_value = (self.frame, None)
+
+        def snapshot():
+            now = time.perf_counter()
+            return Frame(self.frame.image, now, now, .01, 1), None
+
+        self.runner.capture.snapshot.side_effect = snapshot
         detector = Mock()
         detector.detect.return_value = FormationObservation(state='PREP', stage=(26, 75))
         self.preview_detector = detector
@@ -222,9 +227,46 @@ class RuntimeTests(unittest.TestCase):
     def test_preview_never_deploys_or_sends_gestures(self):
         self._single_passive_frame()
         self.assertTrue(self.preview_detector.detect.call_args.kwargs['recognize_equipped'])
+        self.assertTrue(self.preview_detector.detect.call_args.kwargs['recognize_roster'])
         self.runner.adb.prepare_gestures.assert_not_called()
         self.runner.adb.gesture.assert_not_called()
         self.runner.adb.tap.assert_not_called()
+
+    def test_active_clear_and_filter_selection_skip_roster_until_cards_are_needed(self):
+        cases = (
+            (True, None, None, False, False),
+            (False, None, None, False, False),
+            (True, 'water', FormationAction('clear'), False, False),
+            (False, 'water', None, False, True),
+            (False, 'water', FormationAction('place'), False, True),
+            (True, None, None, True, True),
+        )
+        for clear_required, element, pending, manual, expected in cases:
+            with self.subTest(clear=clear_required, element=element, pending=pending, manual=manual):
+                self.runner.stop.clear()
+                self.runner.active.set()
+                self.runner.foreground_ready = lambda now: True
+                self.runner.capture = Mock(width=720, height=1602)
+                controller = FormationsController(FormationGuide(), self.runner.settings, direct_drag=True)
+                controller.clear_required = clear_required
+                controller.filter = element
+                controller.pending = pending
+                controller.manual_intervention = manual
+                clock = [1000.]
+
+                def snapshot():
+                    clock[0] = 1001.
+                    return Frame(self.frame.image, clock[0], clock[0], .01, 1), None
+
+                self.runner.capture.snapshot.side_effect = snapshot
+                self.runner.emit = lambda data: self.runner.stop.set()
+                detector = Mock()
+                detector.detect.return_value = FormationObservation(state='PREP', stage=(26, 45), unit_count=15)
+                with patch('fisher.formations_runtime.FormationDetector', return_value=detector), \
+                        patch('fisher.formations_runtime.FormationsController', return_value=controller), \
+                        patch('fisher.formations_runtime.time.perf_counter', side_effect=lambda: clock[0]):
+                    self.runner._run()
+                self.assertEqual(detector.detect.call_args.kwargs['recognize_roster'], expected)
 
     def test_paused_placement_does_not_repeat_expensive_landing_checks(self):
         controller = FormationsController(FormationGuide(), self.runner.settings, direct_drag=True)
