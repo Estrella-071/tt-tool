@@ -6,11 +6,11 @@ import unittest
 from unittest.mock import Mock, patch
 import numpy as np
 
-from fisher.adb import PHONE_DEFAULTS, Frame, validate_phone_settings
+from fisher.adb import PHONE_DEFAULTS, Frame, StreamFailure, validate_phone_settings
 from fisher.formations_controller import FormationAction
 from fisher.formations_data import FormationGuide
 from fisher.formations_controller import FormationsController
-from fisher.formations_vision import FormationObservation
+from fisher.formations_vision import FormationDetector, FormationObservation, RosterCard
 from fisher.formations_runtime import FormationsRunner
 
 
@@ -145,6 +145,77 @@ class RuntimeTests(unittest.TestCase):
         self.runner.controller.invalidate.assert_called_once()
         self.assertFalse(self.runner.active.is_set())
 
+    def test_disconnected_input_waits_for_reconnect_without_replaying_the_drag(self):
+        self.runner.adb.swipe.side_effect = OSError("adb: device offline")
+        self.assertFalse(self.runner._send_action(self.action, self.frame, (0, 0, 720, 1602)))
+        self.runner.adb.swipe.assert_called_once()
+        self.runner.controller.commit.assert_not_called()
+        self.runner.controller.invalidate.assert_called_once()
+        self.assertTrue(self.runner.active.is_set())
+        self.assertTrue(self.runner._connection_failure.retry)
+
+    def test_usb_loss_during_gesture_preparation_reconnects_and_preserves_progress(self):
+        self.runner.foreground_ready = lambda now: True
+        self.runner.session_started.set()
+        controller = FormationsController(FormationGuide(), self.runner.settings, direct_drag=True)
+        controller.stage = controller.battle_stage = controller.confirmed_stage = (28, 35)
+        controller.session_start_stage = (27, 25)
+        controller.session_at = 900.
+        controller.completed = 90
+        controller.started = 18
+        old = Mock(width=720, height=1602)
+        first = Mock(width=720, height=1602)
+        recovered = Mock(width=720, height=1602)
+        for capture in (old, first, recovered):
+            capture.thread.is_alive.return_value = False
+        self.runner.capture = old
+        clock, sequence = [1000.], [0]
+
+        def missing():
+            clock[0] += 1.
+            return None, StreamFailure('USB disconnected')
+
+        def snapshot():
+            clock[0] += .25
+            sequence[0] += 1
+            if sequence[0] > 20:
+                self.runner.stop.set()
+            return Frame(self.frame.image, clock[0], clock[0], .01, sequence[0]), None
+
+        old.snapshot.side_effect = missing
+        first.snapshot.side_effect = recovered.snapshot.side_effect = snapshot
+        self.runner.adb.prepare_gestures.side_effect = [
+            OSError("adb: error: failed to get feature set: device 'test' not found"), True]
+        detector = Mock()
+        detector.detect.return_value = FormationObservation(state='BATTLE', stage=(28, 36))
+        messages = []
+
+        def emit(data):
+            messages.append(data)
+            if (data.get('session_stats') or {}).get('current_stage') == [28, 36]:
+                self.runner.stop.set()
+
+        self.runner.emit = emit
+        with patch.object(self.runner, '_create_capture', side_effect=[first, recovered]), \
+                patch('fisher.formations_runtime.FormationDetector', return_value=detector), \
+                patch('fisher.formations_runtime.FormationsController', return_value=controller), \
+                patch('fisher.formations_runtime.time.perf_counter', side_effect=lambda: clock[0]):
+            self.runner._run()
+        self.assertFalse(any('error' in message for message in messages))
+        reconnects = [message for message in messages if message.get('state') == '連線中斷']
+        self.assertEqual(len(reconnects), 2)
+        self.assertTrue(all(message['session_stats']['cleared'] == 90 for message in reconnects))
+        self.assertTrue(all(message['session_stats']['running'] for message in reconnects))
+        self.assertEqual(messages[-1]['session_stats']['start_stage'], [27, 25])
+        self.assertEqual(messages[-1]['session_stats']['current_stage'], [28, 36])
+        self.assertEqual(messages[-1]['session_stats']['cleared'], 91)
+        self.assertEqual(controller.started, 18)
+        self.assertEqual(self.runner.adb.prepare_gestures.call_count, 2)
+        self.runner.adb.gesture.assert_not_called()
+        self.runner.adb.tap.assert_not_called()
+        first.start.assert_called_once()
+        recovered.start.assert_called_once()
+
     def test_fast_drag_uses_one_vertical_first_path_in_physical_pixels(self):
         self.runner.controller.direct_drag = True
         self.runner.settings['humanize'] = False
@@ -253,10 +324,12 @@ class RuntimeTests(unittest.TestCase):
                 controller.pending = pending
                 controller.manual_intervention = manual
                 clock = [1000.]
+                sequence = [0]
 
                 def snapshot():
-                    clock[0] = 1001.
-                    return Frame(self.frame.image, clock[0], clock[0], .01, 1), None
+                    clock[0] += 1.
+                    sequence[0] += 1
+                    return Frame(self.frame.image, clock[0], clock[0], .01, sequence[0]), None
 
                 self.runner.capture.snapshot.side_effect = snapshot
                 self.runner.emit = lambda data: self.runner.stop.set()
@@ -267,6 +340,63 @@ class RuntimeTests(unittest.TestCase):
                         patch('fisher.formations_runtime.time.perf_counter', side_effect=lambda: clock[0]):
                     self.runner._run()
                 self.assertEqual(detector.detect.call_args.kwargs['recognize_roster'], expected)
+
+    def test_filter_transition_never_drags_using_the_old_mixed_roster_position(self):
+        self.runner.foreground_ready = lambda now: True
+        self.runner.capture = Mock(width=720, height=1602)
+        guide = FormationGuide()
+        controller = FormationsController(guide, self.runner.settings, direct_drag=True)
+        controller.stage = controller.confirmed_stage = (28, 30)
+        controller.formation = guide.get(28, 30)
+        controller.clear_required = False
+        controller.commit(FormationAction('lightning'), 1000.)
+        clock, sequence, sent = [1000.], [0], []
+        grid = tuple(tuple((x, y) for x in FormationDetector.GRID_X) for y in FormationDetector.GRID_Y)
+        old = RosterCard('cheerling', (.76, .74), .99, False,
+                         (.69, .69, .84, .77), 'cheerspring:glitter', 'lightning')
+        other = RosterCard('dewgrub', (.1, .74), .99, False,
+                           (.03, .69, .18, .77), 'waveflutter', 'water')
+        current = RosterCard('cheerling', (.1, .82), .99, False,
+                             (.03, .77, .18, .85), 'cheerspring:glitter', 'lightning')
+
+        def snapshot():
+            sequence[0] += 1
+            clock[0] = 1000. + sequence[0]*.1
+            if sequence[0] > 30:
+                self.runner.stop.set()
+            return Frame(self.frame.image, clock[0], clock[0], .01, sequence[0]), None
+
+        def detect(*args, **kwargs):
+            self.assertEqual(kwargs['expected_element'], 'lightning')
+            ready = sequence[0] >= 12
+            return FormationObservation(state='PREP', stage=(28, 30), unit_count=0,
+                roster=(current,) if ready else (old, other),
+                grid=grid,
+                selected_element='lightning' if sequence[0] >= 8 else None)
+
+        original_send = self.runner._send_action
+
+        def send(action, frame, box):
+            sent.append(action)
+            self.assertGreaterEqual(sequence[0], 14)
+            result = original_send(action, frame, box)
+            self.runner.stop.set()
+            return result
+
+        self.runner.capture.snapshot.side_effect = snapshot
+        self.runner.emit = lambda data: None
+        detector = Mock()
+        detector.detect.side_effect = detect
+        with patch('fisher.formations_runtime.FormationDetector', return_value=detector), \
+                patch('fisher.formations_runtime.FormationsController', return_value=controller), \
+                patch('fisher.formations_runtime.time.perf_counter', side_effect=lambda: clock[0]), \
+                patch.object(self.runner, '_send_action', side_effect=send):
+            self.runner._run()
+        self.assertEqual(len(sent), 1)
+        self.assertEqual((sent[0].name, sent[0].family, sent[0].point),
+                         ('place', 'cheerling', current.center))
+        self.runner.adb.tap.assert_not_called()
+        self.runner.adb.gesture.assert_called_once()
 
     def test_paused_placement_does_not_repeat_expensive_landing_checks(self):
         controller = FormationsController(FormationGuide(), self.runner.settings, direct_drag=True)

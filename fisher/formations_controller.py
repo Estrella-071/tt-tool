@@ -65,6 +65,8 @@ class FormationsController:
         self.scroll_signature = None
         self.scroll_stable_at = None
         self.placement_retries = {}
+        self.filter_retries = 0
+        self.rebuild_attempts = {}
         self.failures = {}
         self.guide_attempted_stage = None
         self.failure_recovery = False
@@ -514,6 +516,39 @@ class FormationsController:
         self.reason = "等待操作結果"
         return None
 
+    def _roster_settled(self, obs, now):
+        """Card rectangles may stay still while a tab replaces their contents."""
+        signature = tuple((card.family, getattr(card, 'element', None),
+                           tuple(round(value, 3) for value in card.bounds))
+                          for card in obs.roster if getattr(card, 'bounds', None))
+        if not self.direct_drag or not signature:
+            return True
+        if signature != self.scroll_signature:
+            self.scroll_signature = signature
+            self.scroll_stable_at = now
+        return now - self.scroll_stable_at >= .15
+
+    def _rebuild_unconfirmed_placement(self, obs):
+        if (not self.direct_drag or self.stage is None
+                or obs.state != 'PREP' or obs.stage != self.stage
+                or self.confirmed_stage != self.stage or obs.targets.get('clear') is None):
+            return self._pause("操作結果無法確認，已暫停")
+        stage = tuple(self.stage)
+        attempts = self.rebuild_attempts.get(stage, 0)
+        if attempts >= 2:
+            return self._pause('佈陣驗證連續失敗，已暫停')
+        self.rebuild_attempts[stage] = attempts + 1
+        self.pending = None
+        self.placed.clear()
+        self._placed_forms.clear()
+        self.placement_retries.clear()
+        self.verification_current = False
+        self.clear_required = True
+        self.clear_retries = 0
+        self.filter = None
+        self.reset_swipes = self.search_swipes = 0
+        return self._tap(obs, 'clear', '落點未確認，重新依攻略佈陣')
+
     def _acknowledge(self, obs, now):
         action = self.pending
         if action.name == "clear":
@@ -552,6 +587,8 @@ class FormationsController:
                     self._complete_verification()
                     return None
                 self.reason = "等待確認塔塔落點"
+                if now - self.pending_at > 5:
+                    return self._rebuild_unconfirmed_placement(obs)
             elif action.name == "relocate" or obs.unit_count != len(self.placed):
                 return self._pause("拖曳後的上陣數量不符，已暫停")
             elif now - self.pending_at > 3:
@@ -574,21 +611,26 @@ class FormationsController:
                 self.pending = None
                 return None
         elif action.name in ('reset_scroll', 'search_scroll'):
-            bounds = tuple(tuple(round(value, 3) for value in card.bounds)
-                           for card in obs.roster if getattr(card, 'bounds', None))
-            if self.direct_drag and bounds:
-                if bounds != self.scroll_signature:
-                    self.scroll_signature = bounds
-                    self.scroll_stable_at = now
-                # A scroll command ending does not stop carousel inertia.
-                # Wait for stable live card geometry before choosing a source.
-                if now - self.scroll_stable_at < .15:
-                    if now - self.pending_at > 5:
-                        return self._pause("操作結果無法確認，已暫停")
-                    return None
+            if not self._roster_settled(obs, now):
+                if now - self.pending_at > 5:
+                    return self._pause("操作結果無法確認，已暫停")
+                return None
             self.pending = None
             return None
         elif action.name in ("water", "fire", "grass", "rock", "lightning"):
+            selected = getattr(obs, 'selected_element', action.name)
+            elements = {card.element for card in obs.roster if getattr(card, 'element', None)}
+            content_ready = not hasattr(obs, 'selected_element') or elements == {action.name}
+            if selected != action.name or not content_ready:
+                if now - self.pending_at >= 1.5 and self.filter_retries < 2:
+                    return self._tap(obs, action.name, '篩選攻略所需塔塔')
+                if now - self.pending_at > 5:
+                    return self._pause("操作結果無法確認，已暫停")
+                return None
+            if not self._roster_settled(obs, now):
+                if now - self.pending_at > 5:
+                    return self._pause("操作結果無法確認，已暫停")
+                return None
             self.pending = None
             return None
         elif action.name in ("home_battle", "map_start", "retry", "continue", "close"):
@@ -601,6 +643,7 @@ class FormationsController:
         return None
 
     def commit(self, action, now):
+        previous = self.pending
         if action.name == 'clear' and self.pending is not None and self.pending.name == 'clear':
             self.clear_retries += 1
         self.pending = action
@@ -618,6 +661,11 @@ class FormationsController:
         if action.name in ('clear', 'place', 'stage', 'relocate'):
             self.verification_current = False
         if action.name in ("water", "fire", "grass", "rock", "lightning"):
+            if previous is not None and previous.name == action.name:
+                self.filter_retries += 1
+            else:
+                self.filter_retries = 0
+            self.scroll_signature = self.scroll_stable_at = None
             self.filter = action.name
             # Tabs share the roster position. Do not rewind an untouched roster.
             self.reset_swipes = self.roster_right_swipes if self.direct_drag else 2

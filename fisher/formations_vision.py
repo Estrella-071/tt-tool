@@ -23,6 +23,7 @@ class RosterCard:
     equipped: bool
     bounds: tuple[float, float, float, float]
     form: str | None = None
+    element: str | None = None
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,7 @@ class FormationObservation:
     confidence: float = 0.
     auto_battle: bool | None = None
     auto_locked: bool = False
+    selected_element: str | None = None
 
 
 def _glyph(mask):
@@ -372,8 +374,26 @@ class FormationDetector:
                 family, form, confidence = self._recognise_card(crop)
             cards.append(RosterCard(family, ((x+w*.5)/width, (y+h*.53)/height),
                                     confidence, equipped,
-                                    (x/width, y/height, (x+w)/width, (y+h)/height), form))
+                                    (x/width, y/height, (x+w)/width, (y+h)/height), form,
+                                    self._card_element(crop)))
         return tuple(cards)
+
+    @staticmethod
+    def _selected_element(image):
+        hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+        white = cv2.inRange(hsv, (0, 0, 210), (180, 60, 255)) > 0
+        yy, xx = np.ogrid[-21:22, -21:22]
+        ring = (xx*xx + yy*yy >= 16*16) & (xx*xx + yy*yy <= 20*20)
+        scores = []
+        for element, x in zip(('water', 'fire', 'grass', 'rock', 'lightning'),
+                              (.22, .33, .44, .55, .665)):
+            cx, cy = round(x*360), round(.895*800)
+            region = white[cy-21:cy+22, cx-21:cx+22]
+            scores.append((float(region[ring].mean()), element))
+        scores.sort(reverse=True)
+        if scores[0][0] >= .25 and scores[0][0] - scores[1][0] >= .15:
+            return scores[0][1]
+        return None
 
     def _equipped(self, crop):
         colored = cv2.cvtColor(cv2.resize(crop, (108, 129)), cv2.COLOR_BGR2HSV)
@@ -447,12 +467,13 @@ class FormationDetector:
                 return True
         return False
 
-    def detect(self, image, *, recognize_equipped=True, recognize_roster=True):
+    def detect(self, image, *, recognize_equipped=True, recognize_roster=True, expected_element=None):
         """Recognise this frame, optionally omitting unneeded roster identities.
 
         Equipped flags, geometry and board checks remain fresh in the opt-out
         mode. Only identities that cannot be dragged from the roster are omitted.
         Disabling the roster entirely still reads the stage, count and controls.
+        An expected filter keeps old portraits unread until its selection appears.
         """
         if image is None or image.ndim != 3 or min(image.shape[:2]) < 100:
             raise ValueError('推關畫面尺寸無效')
@@ -519,12 +540,15 @@ class FormationDetector:
             if scores[top] >= .8 and scores[top]-scores[not top] > .035:
                 auto_battle = top
         grid = tuple(tuple((x, y) for x in self.GRID_X) for y in self.GRID_Y)
+        selected_element = self._selected_element(scaled) if state == 'PREP' else None
+        read_roster = recognize_roster and (expected_element is None or selected_element == expected_element)
         return FormationObservation(state, stage,
                                     self._roster(larger, recognize_equipped=recognize_equipped)
-                                    if state == 'PREP' and recognize_roster else (),
+                                    if state == 'PREP' and read_roster else (),
                                     targets, grid,
                                     self._count(larger) if state == 'PREP' else None,
-                                    confidence, auto_battle, auto_locked)
+                                    confidence, auto_battle, auto_locked,
+                                    selected_element)
 
 
 # Keep a descriptive import and a short alias available to runners and tools.

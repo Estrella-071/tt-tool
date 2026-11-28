@@ -7,7 +7,7 @@ import time
 
 import cv2
 
-from .adb import StreamCapture, crop_frame
+from .adb import StreamCapture, StreamFailure, crop_frame
 from .formations_controller import FormationsController
 from .formations_data import FormationGuide
 from .formations_vision import FormationDetector
@@ -16,6 +16,18 @@ from .phone_runtime import PhoneRunner
 
 
 class FormationsRunner(PhoneRunner):
+    @staticmethod
+    def _transient_connection_error(error):
+        message = str(error).casefold()
+        return (('device' in message and 'not found' in message)
+                or any(marker in message for marker in (
+                    'device offline', 'device unauthorized', 'device is unauthorized',
+                    'no devices/emulators found', 'transport error', 'transport is closing',
+                    'cannot connect to daemon', 'connection refused', 'error: closed',
+                    'device disconnected', 'connection reset', 'broken pipe', 'adb 回應逾時',
+                    'adb 手勢連線已中斷', 'adb 手勢輔助程序已停止',
+                    'adb 手勢輸入結果未確認；已取消觸控')))
+
     def _session_stats(self, controller, now):
         ended_at = getattr(self, '_session_ended_at', None)
         stopped_at = ended_at if ended_at is not None else self.paused_at
@@ -122,7 +134,12 @@ class FormationsRunner(PhoneRunner):
                 self.adb.tap(*start)
         except OSError as exc:
             self.controller.invalidate()
-            self._pause("ADB 操作結果未確認，已暫停：" + str(exc))
+            if self._transient_connection_error(exc):
+                # Never replay an uncertain input; rebuild from fresh frames
+                # after the capture and gesture connection have recovered.
+                self._connection_failure = StreamFailure('ADB 連線中斷，正在等待恢復', str(exc))
+            else:
+                self._pause("ADB 操作結果未確認，已暫停：" + str(exc))
             return False
         done = time.perf_counter()
         self.action_ms = (done - before) * 1000
@@ -171,6 +188,7 @@ class FormationsRunner(PhoneRunner):
 
     def _run(self):
         self._input_completed_at = 0.
+        self._connection_failure = None
         self._session_ended_at = None
         sequence = 0
         last_frame = None
@@ -196,17 +214,10 @@ class FormationsRunner(PhoneRunner):
             controller = self.controller = FormationsController(guide, self.settings, direct_drag=True)
             while not self.stop.is_set():
                 self._controls(controller)
-                if (controller.direct_drag and self.active.is_set() and not self.observe_only
-                        and not gestures_ready and self.foreground_ready(time.perf_counter())):
-                    gestures_ready = self.adb.prepare_gestures(cancel=self._gesture_cancelled)
-                    if gestures_ready:
-                        # Deployment/startup must finish before the frame used for DOWN.
-                        self._input_completed_at = time.perf_counter()
-                    else:
-                        controller.invalidate()
                 frame, error = self.capture.snapshot()
                 now = time.perf_counter()
-                failure = self._stream_failure(frame, error, started, now)
+                failure = self._stream_failure(frame, self._connection_failure or error, started, now)
+                self._connection_failure = None
                 if failure:
                     gestures_ready = False
                     self.ready.clear()
@@ -215,6 +226,7 @@ class FormationsRunner(PhoneRunner):
                         self._fatal_stream(failure)
                         break
                     if now < reconnect_at:
+                        self._connection_failure = failure
                         self.stop.wait(.1)
                         continue
                     reconnects += 1
@@ -222,6 +234,9 @@ class FormationsRunner(PhoneRunner):
                     self.emit({"status": self.status, "reason": failure.message,
                                "state": "連線中斷", "diagnostic": failure.diagnostic,
                                "casts": controller.started, "results": controller.completed,
+                               "session_stats": self._session_stats(controller, now),
+                               "guide_coverage": coverage,
+                               "formation_details": self._formation_details(guide, controller),
                                "active": self.active.is_set(), "fps": 0., "capture_fps": 0.,
                                "age_ms": 0., "image": None})
                     self.capture.close()
@@ -239,6 +254,24 @@ class FormationsRunner(PhoneRunner):
                     started = time.perf_counter()
                     reconnect_at = started + min(2 ** min(reconnects, 3), 8)
                     continue
+                if (controller.direct_drag and self.active.is_set() and not self.observe_only
+                        and not gestures_ready and frame is not None
+                        and now-frame.captured_at <= self.settings['max_frame_age']
+                        and self.foreground_ready(now)):
+                    try:
+                        gestures_ready = self.adb.prepare_gestures(cancel=self._gesture_cancelled)
+                    except OSError as exc:
+                        if not self._transient_connection_error(exc):
+                            raise
+                        controller.invalidate()
+                        self._connection_failure = StreamFailure('ADB 連線中斷，正在等待恢復', str(exc))
+                        continue
+                    if gestures_ready:
+                        # Preparation may outlast this frame; require a newer
+                        # frame before any input, including after reconnect.
+                        self._input_completed_at = time.perf_counter()
+                    else:
+                        controller.invalidate()
                 if (frame is not None and frame.sequence != sequence and now >= next_scan_at
                         and now - frame.captured_at <= self.settings["max_frame_age"]
                         and (not self.active.is_set()
@@ -270,8 +303,12 @@ class FormationsRunner(PhoneRunner):
                                    or (not controller.clear_required and controller.filter is not None
                                        and (pending is None or pending.name not in
                                             ('clear', 'auto_toggle', 'start'))))
+                    expected_element = None
+                    if pending is not None and pending.name in ('water', 'fire', 'grass', 'rock', 'lightning'):
+                        expected_element = pending.name
                     obs = detector.detect(raw, recognize_equipped=read_equipped,
-                                          recognize_roster=read_roster)
+                                          recognize_roster=read_roster,
+                                          expected_element=expected_element)
                     if read_equipped and obs.state == 'PREP':
                         inventory_read = True
                     if (self.active.is_set() and pending is not None

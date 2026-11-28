@@ -327,6 +327,59 @@ class ControllerTests(unittest.TestCase):
         moving.bounds = (.12, .69, .27, .77)
         self.assertTrue(self.controller.observe(observation(cards=(moving,)), self.now).pause)
 
+    def test_filter_waits_for_selected_tab_matching_cards_and_stable_content(self):
+        self.controller = FormationsController(Guide(), self.settings, direct_drag=True)
+        self.commit(self.stable(observation()))
+        fish = card()
+        fish.element = 'water'
+        fish.bounds = (.1, .69, .25, .77)
+        other = card('other')
+        other.element = 'water'
+        other.bounds = (.27, .69, .42, .77)
+        obs = observation(cards=(fish, other))
+        obs.selected_element = None
+        self.assertIsNone(self.controller.observe(obs, self.now))
+        obs.selected_element = 'water'
+        fish.element = 'fire'
+        self.assertIsNone(self.controller.observe(obs, self.now))
+        fish.element = 'water'
+        self.assertIsNone(self.controller.observe(obs, self.now))
+        self.now += .2
+        other.family = 'different card in the same bounds'
+        self.assertIsNone(self.controller.observe(obs, self.now))
+        self.now += .2
+        self.assertEqual(self.controller.observe(obs, self.now).name, 'place')
+
+    def test_ignored_filter_tap_is_retried_with_a_bound(self):
+        self.controller = FormationsController(Guide(), self.settings, direct_drag=True)
+        self.commit(self.stable(observation()))
+        obs = observation()
+        obs.selected_element = 'fire'
+        for _ in range(2):
+            self.now += 1.
+            retry = self.controller.observe(obs, self.now)
+            self.assertEqual(retry.name, 'water')
+            self.commit(retry)
+        self.now += 5.
+        self.assertTrue(self.controller.observe(obs, self.now).pause)
+
+    def test_unconfirmed_landing_rebuilds_twice_without_accepting_wrong_family(self):
+        self.controller = FormationsController(Guide(), self.settings, direct_drag=True)
+        self.stable(observation())
+        for attempt in range(3):
+            self.commit(FormationAction('place', family='fish', cell=(1, 2)))
+            self.now += 5.
+            action = self.controller.observe(observation(count=1), self.now)
+            if attempt < 2:
+                self.assertEqual(action.name, 'clear')
+                self.assertFalse(action.pause)
+                self.assertFalse(self.controller.placed)
+                self.commit(action)
+            else:
+                self.assertTrue(action.pause)
+        self.assertEqual(self.controller.rebuild_attempts[(26, 45)], 2)
+        self.assertIsNone(self.controller.guide_attempted_stage)
+
     def test_direct_profile_cooldowns_preserve_legacy_defaults(self):
         fast = FormationsController(Guide(), self.settings, direct_drag=True)
         for name, expected in (("place", .18), ("stage", .18), ("relocate", .18),

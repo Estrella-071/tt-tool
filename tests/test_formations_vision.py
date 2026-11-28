@@ -58,6 +58,26 @@ class FormationVisionTests(unittest.TestCase):
         self.assertEqual(controls.auto_battle, full.auto_battle)
         self.assertFalse(controls.roster)
 
+    def test_filter_selection_rejects_old_mixed_roster_before_matching_portraits(self):
+        self.assertIsNone(self.detector.detect(self.image('clear'), recognize_roster=False).selected_element)
+        with patch.object(self.detector, '_roster', side_effect=AssertionError('old tab content')):
+            obs = self.detector.detect(self.image('clear'), expected_element='lightning')
+        self.assertFalse(obs.roster)
+        self.assertEqual(obs.unit_count, 0)
+        water = self.detector.detect(self.image('water'), expected_element='water')
+        self.assertEqual(water.selected_element, 'water')
+        self.assertTrue(water.roster)
+        self.assertTrue(all(card.element == 'water' for card in water.roster))
+
+    def test_real_filter_race_keeps_wrong_deployed_family_unverified(self):
+        image = self.image('filter_race')
+        obs = self.detector.detect(image)
+        self.assertEqual((obs.stage, obs.unit_count, obs.selected_element), ((28, 30), 1, 'lightning'))
+        self.assertTrue(next(card for card in obs.roster if card.family == 'zaplet').equipped)
+        self.assertFalse(next(card for card in obs.roster if card.family == 'cheerling').equipped)
+        self.assertFalse(self.detector.placement_present(image, 'cheerling', 2, 1))
+        self.assertTrue(self.detector.placement_present(image, 'zaplet', 2, 1))
+
     def test_native_map_travel_has_no_start_action_without_button(self):
         obs = self.detector.detect(self.image('native_map'))
         self.assertEqual(obs.state, 'TRANSITION')
@@ -228,7 +248,7 @@ class FormationVisionTests(unittest.TestCase):
                 self.detector.card_cache.clear()
                 fast = self.detector.detect(self.image(name)).roster
                 self.detector.card_cache.clear()
-                with patch.object(self.detector, '_card_element', return_value=None):
+                with patch.object(self.detector, 'references_by_element', {}):
                     full = self.detector.detect(self.image(name)).roster
                 self.assertEqual(fast, full)
 
