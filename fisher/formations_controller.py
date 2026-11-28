@@ -76,6 +76,7 @@ class FormationsController:
         self.battle_seen = False
         self.result_pending_at = None
         self.clear_required = True
+        self.clear_retries = 0
         self.stable_key = None
         self.stable_at = 0.
         self.stable_frames = 0
@@ -92,6 +93,7 @@ class FormationsController:
         self.verification_current = False
         self.filter = None
         self.clear_required = True
+        self.clear_retries = 0
         self.stable_key = None
         self.stable_frames = 0
         self.unknown_at = None
@@ -255,6 +257,7 @@ class FormationsController:
             self.placement_retries.clear()
             self.filter = None
             self.clear_required = True
+            self.clear_retries = 0
             self.verification_current = False
             self.deferred_loss = False
             self.result_seen = True
@@ -314,6 +317,7 @@ class FormationsController:
             self.result_seen = self.battle_seen = False
             self.pending = None
             self.clear_required = True
+            self.clear_retries = 0
         limit = self._limits(now)
         if limit:
             return limit
@@ -327,6 +331,7 @@ class FormationsController:
             self.verification_current = False
             self.pending = None
             self.clear_required = True
+            self.clear_retries = 0
             self.filter = None
         if obs.unit_count is None:
             self.reason = "等待確認上陣數量"
@@ -502,12 +507,21 @@ class FormationsController:
         if action.name == "clear":
             if obs.unit_count == 0:
                 self.clear_required = False
+                self.clear_retries = 0
                 self.placed.clear()
                 self._placed_forms.clear()
                 self.verification_current = False
                 self.placement_retries.clear()
                 self.pending = None
                 return None
+            if (now - self.pending_at >= 1.5 and self.clear_retries < 2
+                    and obs.state == 'PREP' and obs.stage == self.stage
+                    and self.confirmed_stage == self.stage
+                    and obs.unit_count is not None and obs.unit_count > 0
+                    and obs.targets.get('clear') is not None):
+                # A newly opened preparation screen may ignore the first tap.
+                # Reacquire its button and still require an empty-board receipt.
+                return self._tap(obs, 'clear', '撤回目前所有塔塔')
         elif action.name in ("place", "stage", "relocate"):
             if obs.unit_count == len(self.placed) + 1:
                 # The detector verifies the sprite in the requested grid cell.
@@ -560,6 +574,8 @@ class FormationsController:
         return None
 
     def commit(self, action, now):
+        if action.name == 'clear' and self.pending is not None and self.pending.name == 'clear':
+            self.clear_retries += 1
         self.pending = action
         self.pending_at = now
         cooldown = .65

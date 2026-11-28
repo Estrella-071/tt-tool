@@ -86,6 +86,65 @@ class ControllerTests(unittest.TestCase):
         action = self.controller.observe(observation(), self.now + .4)
         self.assertEqual(action.name, "water")
 
+    def test_ignored_clear_reacquires_button_and_still_requires_empty_board(self):
+        clear = self.stable(observation(count=15))
+        self.commit(clear)
+        self.assertIsNone(self.controller.observe(observation(count=15), self.now))
+        self.now += .6
+        obs = observation(count=15)
+        obs.targets = dict(TARGETS, clear=(.92, .57))
+        retry = self.controller.observe(obs, self.now)
+        self.assertEqual((retry.name, retry.point), ('clear', (.92, .57)))
+        self.commit(retry)
+        self.assertIsNone(self.controller.observe(obs, self.now))
+        next_action = self.controller.observe(observation(count=0), self.now+.2)
+        self.assertEqual(next_action.name, 'water')
+        self.assertEqual(self.controller.clear_retries, 0)
+
+    def test_clear_retries_are_bounded_and_never_drag_an_uncleared_board(self):
+        self.commit(self.stable(observation(count=15)))
+        for expected_retry in (1, 2):
+            self.now += 1.
+            retry = self.controller.observe(observation(count=15), self.now)
+            self.assertEqual(retry.name, 'clear')
+            self.commit(retry)
+            self.assertEqual(self.controller.clear_retries, expected_retry)
+        self.now += 5.
+        action = self.controller.observe(observation(count=15), self.now)
+        self.assertTrue(action.pause)
+        self.assertFalse(self.controller.placed)
+
+    def test_rejected_clear_input_does_not_use_the_retry_budget(self):
+        self.commit(self.stable(observation(count=15)))
+        self.now += 2.
+        for _ in range(4):
+            retry = self.controller.observe(observation(count=15), self.now)
+            self.assertEqual(retry.name, 'clear')
+            self.assertEqual(self.controller.clear_retries, 0)
+        self.commit(retry)
+        self.assertEqual(self.controller.clear_retries, 1)
+
+    def test_clear_retry_requires_fresh_confirmed_preparation_and_button(self):
+        for change in ('button', 'stage', 'count'):
+            with self.subTest(change=change):
+                self.controller = FormationsController(Guide(), self.settings)
+                self.commit(self.stable(observation(count=15)))
+                obs = observation(count=15)
+                if change == 'button':
+                    obs.targets = {key: value for key, value in TARGETS.items() if key != 'clear'}
+                elif change == 'stage':
+                    obs.stage = None
+                else:
+                    obs.unit_count = None
+                self.now += 2.
+                self.assertIsNone(self.stable(obs))
+                self.assertEqual(self.controller.clear_retries, 0)
+
+    def test_pause_resets_the_clear_retry_budget(self):
+        self.controller.clear_retries = 2
+        self.controller.invalidate()
+        self.assertEqual(self.controller.clear_retries, 0)
+
     def test_rejected_drag_relocalizes_card_and_retries_with_a_bound(self):
         action = self.prepared()
         self.commit(action)
