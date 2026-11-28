@@ -60,6 +60,10 @@ class FormationsController:
         self.filter = None
         self.reset_swipes = 0
         self.search_swipes = 0
+        self.roster_right_swipes = 0
+        self.search_returning_left = False
+        self.scroll_signature = None
+        self.scroll_stable_at = None
         self.placement_retries = {}
         self.failures = {}
         self.guide_attempted_stage = None
@@ -402,7 +406,13 @@ class FormationsController:
                 return FormationAction("place", card.center, obs.grid[row][column], family,
                                        (row, column), "依攻略拖曳塔塔至網格",
                                        form=self._card_form(card))
-        if self.search_swipes >= 5:
+        if self.direct_drag and self.search_swipes >= 5 and not self.search_returning_left:
+            self.search_returning_left = True
+            self.reset_swipes = self.roster_right_swipes
+            if self.reset_swipes:
+                return FormationAction("reset_scroll", (.22, .74), (.88, .74),
+                                       reason="將角色欄捲回開頭")
+        if self.search_swipes >= 5 or self.search_returning_left:
             missing = ", ".join(cell[2] for cell in remaining if self.elements.get(cell[2]) == self.filter)
             return self._pause("找不到攻略所需塔塔：" + missing)
         return FormationAction("search_scroll", (.86, .74), (.24, .74), reason="尋找攻略所需塔塔")
@@ -563,7 +573,22 @@ class FormationsController:
             if obs.auto_battle is True:
                 self.pending = None
                 return None
-        elif action.name in ("water", "fire", "grass", "rock", "lightning", "reset_scroll", "search_scroll"):
+        elif action.name in ('reset_scroll', 'search_scroll'):
+            bounds = tuple(tuple(round(value, 3) for value in card.bounds)
+                           for card in obs.roster if getattr(card, 'bounds', None))
+            if self.direct_drag and bounds:
+                if bounds != self.scroll_signature:
+                    self.scroll_signature = bounds
+                    self.scroll_stable_at = now
+                # A scroll command ending does not stop carousel inertia.
+                # Wait for stable live card geometry before choosing a source.
+                if now - self.scroll_stable_at < .15:
+                    if now - self.pending_at > 5:
+                        return self._pause("操作結果無法確認，已暫停")
+                    return None
+            self.pending = None
+            return None
+        elif action.name in ("water", "fire", "grass", "rock", "lightning"):
             self.pending = None
             return None
         elif action.name in ("home_battle", "map_start", "retry", "continue", "close"):
@@ -594,12 +619,18 @@ class FormationsController:
             self.verification_current = False
         if action.name in ("water", "fire", "grass", "rock", "lightning"):
             self.filter = action.name
-            self.reset_swipes = 1 if self.direct_drag else 2
+            # Tabs share the roster position. Do not rewind an untouched roster.
+            self.reset_swipes = self.roster_right_swipes if self.direct_drag else 2
             self.search_swipes = 0
+            self.search_returning_left = False
         elif action.name == "reset_scroll":
-            self.reset_swipes -= 1
+            self.reset_swipes = max(0, self.reset_swipes - 1)
+            self.roster_right_swipes = max(0, self.roster_right_swipes - 1)
+            self.scroll_signature = self.scroll_stable_at = None
         elif action.name == "search_scroll":
             self.search_swipes += 1
+            self.roster_right_swipes = min(5, self.roster_right_swipes + 1)
+            self.scroll_signature = self.scroll_stable_at = None
         elif action.name == "start":
             if self.verification_current and self.verified_stage == self.stage:
                 self.guide_attempted_stage = tuple(self.stage)

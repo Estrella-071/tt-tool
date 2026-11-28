@@ -166,6 +166,7 @@ class ControllerTests(unittest.TestCase):
                          {'family': 'eel', 'element': 'Water'})
         guide.formation = SimpleNamespace(cells=((1, 2, 'fish'), (2, 2, 'eel')))
         self.controller = FormationsController(guide, self.settings, direct_drag=True)
+        self.controller.roster_right_swipes = 1
         self.commit(self.stable(observation()))
         place = self.controller.observe(observation(cards=(card(),)), self.now)
         self.assertEqual((place.name, place.family), ('place', 'fish'))
@@ -207,6 +208,7 @@ class ControllerTests(unittest.TestCase):
                          {"family": "eel", "element": "Water"})
         guide.formation = SimpleNamespace(cells=((1, 2, "fish"), (4, 4, "eel")))
         self.controller = FormationsController(guide, self.settings, direct_drag=True)
+        self.controller.roster_right_swipes = 1
         element = self.stable(observation())
         self.commit(element)
         self.assertEqual(self.controller.reset_swipes, 1)
@@ -241,11 +243,89 @@ class ControllerTests(unittest.TestCase):
                       (card(family=None),)):
             with self.subTest(cards=cards):
                 self.controller = FormationsController(Guide(), self.settings, direct_drag=True)
+                self.controller.roster_right_swipes = 1
                 element = self.stable(observation())
                 self.commit(element)
                 action = self.controller.observe(observation(cards=cards), self.now)
                 self.assertEqual(action.name, "reset_scroll")
                 self.assertEqual(self.controller.reset_swipes, 1)
+
+    def test_untouched_roster_searches_right_without_an_initial_rewind(self):
+        self.controller = FormationsController(Guide(), self.settings, direct_drag=True)
+        self.commit(self.stable(observation()))
+        self.assertEqual(self.controller.reset_swipes, 0)
+        action = self.controller.observe(observation(), self.now)
+        self.assertEqual(action.name, 'search_scroll')
+        self.assertEqual(self.controller.roster_right_swipes, 0)
+
+    def test_tabs_preserve_committed_scroll_history_and_rewind_only_that_distance(self):
+        self.controller = FormationsController(Guide(), self.settings, direct_drag=True)
+        self.commit(FormationAction('search_scroll'))
+        self.commit(FormationAction('search_scroll'))
+        self.commit(FormationAction('fire'))
+        self.assertEqual(self.controller.reset_swipes, 2)
+        self.commit(FormationAction('reset_scroll'))
+        self.commit(FormationAction('water'))
+        self.assertEqual(self.controller.reset_swipes, 1)
+        self.commit(FormationAction('reset_scroll'))
+        self.commit(FormationAction('grass'))
+        self.assertEqual(self.controller.reset_swipes, 0)
+        self.assertEqual(self.controller.roster_right_swipes, 0)
+        self.controller.invalidate()
+        self.assertEqual(self.controller.roster_right_swipes, 0)
+
+    def test_right_search_can_find_a_missed_target_while_returning_left(self):
+        self.controller = FormationsController(Guide(), self.settings, direct_drag=True)
+        self.commit(self.stable(observation()))
+        for _ in range(5):
+            action = self.controller.observe(observation(), self.now)
+            self.assertEqual(action.name, 'search_scroll')
+            self.commit(action)
+        for _ in range(2):
+            action = self.controller.observe(observation(), self.now)
+            self.assertEqual(action.name, 'reset_scroll')
+            self.commit(action)
+        action = self.controller.observe(observation(cards=(card(),)), self.now)
+        self.assertEqual((action.name, action.family), ('place', 'fish'))
+
+    def test_missing_target_stops_after_searching_right_and_back_left_once(self):
+        self.controller = FormationsController(Guide(), self.settings, direct_drag=True)
+        self.commit(self.stable(observation()))
+        for expected in ['search_scroll'] * 5 + ['reset_scroll'] * 5:
+            action = self.controller.observe(observation(), self.now)
+            self.assertEqual(action.name, expected)
+            self.commit(action)
+        self.assertTrue(self.controller.observe(observation(), self.now).pause)
+        self.assertEqual(self.controller.roster_right_swipes, 0)
+
+    def test_scroll_inertia_must_settle_before_a_visible_card_can_be_dragged(self):
+        for direction in ('search_scroll', 'reset_scroll'):
+            with self.subTest(direction=direction):
+                self.controller = FormationsController(Guide(), self.settings, direct_drag=True)
+                self.commit(self.stable(observation()))
+                self.commit(FormationAction(direction))
+                moving = card()
+                moving.bounds = (.1, .69, .25, .77)
+                obs = observation(cards=(moving,))
+                self.assertIsNone(self.controller.observe(obs, self.now))
+                moving.bounds = (.12, .69, .27, .77)
+                self.now += .2
+                self.assertIsNone(self.controller.observe(obs, self.now))
+                self.now += .1
+                self.assertIsNone(self.controller.observe(obs, self.now))
+                self.now += .1
+                self.assertEqual(self.controller.observe(obs, self.now).name, 'place')
+
+    def test_roster_that_keeps_moving_cannot_hold_the_scroll_wait_forever(self):
+        self.controller = FormationsController(Guide(), self.settings, direct_drag=True)
+        self.commit(self.stable(observation()))
+        self.commit(FormationAction('search_scroll'))
+        moving = card()
+        moving.bounds = (.1, .69, .25, .77)
+        self.assertIsNone(self.controller.observe(observation(cards=(moving,)), self.now))
+        self.now += 5.
+        moving.bounds = (.12, .69, .27, .77)
+        self.assertTrue(self.controller.observe(observation(cards=(moving,)), self.now).pause)
 
     def test_direct_profile_cooldowns_preserve_legacy_defaults(self):
         fast = FormationsController(Guide(), self.settings, direct_drag=True)
