@@ -312,6 +312,33 @@ class ControllerTests(unittest.TestCase):
         self.assertIsNone(self.stable(observation(state="BATTLE", stage=(25, 4))))
         self.assertEqual(self.controller.confirmed_stage, (26, 46))
 
+    def test_preparation_flash_before_victory_waits_without_input(self):
+        self.stable(observation(state='BATTLE'))
+        self.assertIsNone(self.stable(observation(count=15)))
+        self.assertIsNotNone(self.controller.result_pending_at)
+        action = self.stable(observation(state='WIN'))
+        self.assertEqual(action.name, 'continue')
+        self.assertEqual(self.controller.completed, 1)
+        self.assertIsNone(self.controller.result_pending_at)
+
+    def test_unresolved_preparation_after_battle_still_has_a_bounded_wait(self):
+        self.stable(observation(state='BATTLE'))
+        self.assertIsNone(self.stable(observation(count=15)))
+        self.now += 8.
+        action = self.controller.observe(observation(count=15), self.now)
+        self.assertTrue(action.pause)
+        self.assertIn('戰鬥結果尚未確認', action.reason)
+
+    def test_brief_preparation_interruption_can_return_to_the_same_battle(self):
+        self.stable(observation(state='BATTLE'))
+        self.assertIsNone(self.stable(observation(count=15)))
+        self.now += 5.
+        self.assertIsNone(self.controller.observe(observation(count=15), self.now))
+        self.assertIsNone(self.stable(observation(state='BATTLE')))
+        self.assertIsNone(self.controller.result_pending_at)
+        self.assertEqual(self.controller.battle_stage, (26, 45))
+        self.assertEqual(self.controller.completed, 0)
+
     def test_new_session_clears_confirmed_stage_but_pause_retains_last_confirmation(self):
         self.controller.confirmed_stage = (27, 1)
         self.controller.invalidate()

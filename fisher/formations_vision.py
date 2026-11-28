@@ -372,7 +372,7 @@ class FormationDetector:
 
     @staticmethod
     def _map_button(image):
-        """Find the wide yellow start/retry control, absent during auto travel."""
+        """Find the wide yellow start/retry/boss control during map stops."""
         x1, y1, x2, y2 = 14, 699, 347, 747
         region = image[y1:y2, x1:x2]
         hsv = cv2.cvtColor(region, cv2.COLOR_BGR2HSV)
@@ -380,8 +380,17 @@ class FormationDetector:
         contours, _ = cv2.findContours(yellow, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         for contour in contours:
             x, y, width, height = cv2.boundingRect(contour)
-            if width < 280 or not 27 <= height <= 47:
+            # A boss ornament can join the button's yellow body and reach both
+            # edges of this 48-pixel search band. Its full-height contour is valid.
+            if width < 280 or not 27 <= height <= region.shape[0]:
                 continue
+            if height == region.shape[0]:
+                # The left body must still have visible vertical bounds. A
+                # full yellow map background is not a button with a boss badge.
+                core = yellow[y:y+height, x:x+min(width, 250)]
+                body_rows = np.count_nonzero(np.count_nonzero(core, axis=1) >= core.shape[1]*.65)
+                if not 27 <= body_rows < region.shape[0]:
+                    continue
             fill = np.count_nonzero(yellow[y:y+height, x:x+width]) / (width*height)
             if fill >= .62:
                 return ((x1+x+width/2)/360, (y1+y+height/2)/800)

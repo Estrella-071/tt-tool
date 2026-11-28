@@ -316,6 +316,7 @@ class RuntimeTests(unittest.TestCase):
                             for message in messages))
         self.assertFalse(self.runner.controller.manual_intervention)
         self.assertEqual(self.runner.controller.started, 1)
+        self.assertEqual(messages[-1]['status'], '自動推關中')
         self.runner.adb.tap.assert_called_once_with(438., 2389.65)
         self.runner.adb.gesture.assert_not_called()
         self.runner.adb.swipe.assert_not_called()

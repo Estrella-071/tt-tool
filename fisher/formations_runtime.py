@@ -290,6 +290,8 @@ class FormationsRunner(PhoneRunner):
                             action = controller.observe(obs, now)
                             if was_manual or getattr(controller, 'manual_intervention', False):
                                 self.status = controller.reason
+                            elif self.status == '已偵測到手動開戰，繼續自動推關':
+                                self.status = active_message
                             if action is not None:
                                 if action.pause:
                                     self._pause(action.reason)

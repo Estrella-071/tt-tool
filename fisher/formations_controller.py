@@ -72,6 +72,7 @@ class FormationsController:
         self.result_seen = False
         self.deferred_loss = False
         self.battle_seen = False
+        self.result_pending_at = None
         self.clear_required = True
         self.stable_key = None
         self.stable_at = 0.
@@ -82,6 +83,7 @@ class FormationsController:
 
     def invalidate(self):
         """After pause or lost focus, reconstruct from the visible board."""
+        self.result_pending_at = None
         self.pending = None
         self.placed.clear()
         self._placed_forms.clear()
@@ -216,6 +218,8 @@ class FormationsController:
             self.reason = "等待確認畫面"
             return None
         self.unknown_at = None
+        if obs.state != 'PREP':
+            self.result_pending_at = None
         if obs.state in ("BATTLE", "TRANSITION"):
             if (obs.state == "BATTLE" and obs.stage is not None
                     and self._plausible_stage(obs.stage)):
@@ -290,7 +294,15 @@ class FormationsController:
             if obs.stage != self.battle_stage and not self.result_seen:
                 self._record_progress(self.battle_stage, obs.stage)
             elif self.battle_seen and not self.result_seen:
+                # A battle interruption or transition may briefly expose
+                # preparation. Hold input until battle or result is confirmed.
+                if self.result_pending_at is None:
+                    self.result_pending_at = now
+                if now-self.result_pending_at < 8.:
+                    self.reason = "等待戰鬥結果"
+                    return None
                 return self._pause("戰鬥結果尚未確認，已暫停")
+            self.result_pending_at = None
             self.battle_stage = None
             self.result_seen = self.battle_seen = False
             self.pending = None

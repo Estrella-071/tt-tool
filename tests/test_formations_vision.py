@@ -78,6 +78,27 @@ class FormationVisionTests(unittest.TestCase):
         self.assertNotEqual(obs.state, 'WIN')
         self.assertNotIn('continue', obs.targets)
 
+    def test_boss_button_ornament_may_fill_the_entire_search_band(self):
+        image = cv2.resize(self.image('map'), (360, 800), interpolation=cv2.INTER_AREA)
+        # A yellow boss badge connects to the body and protrudes above/below it.
+        cv2.circle(image, (323, 723), 28, (0, 215, 255), -1)
+        mask = cv2.inRange(cv2.cvtColor(image[699:747, 14:347], cv2.COLOR_BGR2HSV),
+                           (15, 130, 160), (43, 255, 255))
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        self.assertTrue(any(cv2.boundingRect(contour)[2] >= 280
+                            and cv2.boundingRect(contour)[3] == 48 for contour in contours))
+        observation = self.detector.detect(image)
+        self.assertEqual(observation.state, 'MAP')
+        self.assertIn('map_start', observation.targets)
+        self.assertAlmostEqual(observation.targets['map_start'][1], .904, delta=.015)
+
+    def test_yellow_map_background_is_not_an_actionable_boss_button(self):
+        image = cv2.resize(self.image('map'), (360, 800), interpolation=cv2.INTER_AREA)
+        image[699:747, 14:347] = (0, 215, 255)
+        observation = self.detector.detect(image)
+        self.assertEqual(observation.state, 'TRANSITION')
+        self.assertNotIn('map_start', observation.targets)
+
     def test_progress_unlock_overlay_exposes_only_verified_close(self):
         image = self.image('progress_reward')
         obs = self.detector.detect(image)
