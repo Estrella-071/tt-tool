@@ -375,9 +375,11 @@ class FormationsController:
                                  if self.elements.get(family) == self.filter}
             visible_families = {card.family for card in obs.roster
                                 if not card.equipped and card.confidence >= .70}
-            if self.direct_drag and required_families <= visible_families:
-                # Use the observed cards; do not assume a filter resets its scroll.
-                self.reset_swipes = 0
+            if self.direct_drag and required_families & visible_families:
+                # Place visible targets first. Keep the reset budget if other
+                # targets may still be hidden earlier in the roster.
+                if required_families <= visible_families:
+                    self.reset_swipes = 0
             else:
                 return FormationAction("reset_scroll", (.22, .74), (.88, .74), reason="將角色欄捲回開頭")
         for row, column, family in remaining:

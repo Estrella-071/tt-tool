@@ -22,6 +22,10 @@ from [the Clash of Critters Wiki](https://clashofcritters.wiki.gg/wiki/Tatari);
 Glitter artwork and the family catalog came from
 [Jeremy Canlas's horde planner](https://jeremycanlas.github.io/clash-of-critters-horde-planner/).
 
+The five `ui/element_*.png` templates are cropped from the anonymous in-game
+roster fixture `tests/assets/formations/clear.jpg`. They identify a card's own
+element before matching its forms; ambiguous icons retain the full search.
+
 The upstream formations repository has no LICENSE file at this revision.
 Guide data, source submissions and game artwork retain their respective
 owners' rights; they are not relicensed under tt tool's GPL license. Clash of

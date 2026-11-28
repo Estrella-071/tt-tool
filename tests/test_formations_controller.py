@@ -160,6 +160,20 @@ class ControllerTests(unittest.TestCase):
         self.now += 6.
         self.assertTrue(self.controller.observe(obs, self.now).pause)
 
+    def test_visible_target_is_placed_before_resetting_to_find_hidden_targets(self):
+        guide = Guide()
+        guide.catalog = ({'family': 'fish', 'element': 'Water'},
+                         {'family': 'eel', 'element': 'Water'})
+        guide.formation = SimpleNamespace(cells=((1, 2, 'fish'), (2, 2, 'eel')))
+        self.controller = FormationsController(guide, self.settings, direct_drag=True)
+        self.commit(self.stable(observation()))
+        place = self.controller.observe(observation(cards=(card(),)), self.now)
+        self.assertEqual((place.name, place.family), ('place', 'fish'))
+        self.assertEqual(self.controller.reset_swipes, 1)
+        self.commit(place)
+        reset = self.controller.observe(observation(count=1, placement=('fish', 1, 2)), self.now)
+        self.assertEqual(reset.name, 'reset_scroll')
+
     def test_accepted_drag_in_wrong_cell_is_not_retried(self):
         action = self.prepared()
         self.commit(action)
@@ -187,7 +201,7 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(start.name, "start")
         self.assertEqual(self.controller.placed, {"fish": (4, 4)})
 
-    def test_direct_profile_resets_once_when_a_required_family_is_not_visible(self):
+    def test_direct_profile_resets_once_when_no_required_family_is_visible(self):
         guide = Guide()
         guide.catalog = ({"family": "fish", "element": "Water"},
                          {"family": "eel", "element": "Water"})
@@ -196,7 +210,7 @@ class ControllerTests(unittest.TestCase):
         element = self.stable(observation())
         self.commit(element)
         self.assertEqual(self.controller.reset_swipes, 1)
-        reset = self.controller.observe(observation(cards=(card(),)), self.now)
+        reset = self.controller.observe(observation(), self.now)
         self.assertEqual(reset.name, "reset_scroll")
         self.commit(reset)
         place = self.controller.observe(observation(cards=(card(),)), self.now)

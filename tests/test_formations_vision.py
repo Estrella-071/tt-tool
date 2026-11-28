@@ -222,6 +222,29 @@ class FormationVisionTests(unittest.TestCase):
             'buddi', 'blueflick', 'hootlet', 'budboo', 'voltfawn',
             'frostnip', 'tindercub', 'maskfry', 'pyropup', 'goonbug'])
 
+    def test_card_element_shortlist_agrees_with_full_search_on_real_rosters(self):
+        for name in ('clear', 'prep', 'one', 'water', 'scroll', 'rarity_cards'):
+            with self.subTest(screen=name):
+                self.detector.card_cache.clear()
+                fast = self.detector.detect(self.image(name)).roster
+                self.detector.card_cache.clear()
+                with patch.object(self.detector, '_card_element', return_value=None):
+                    full = self.detector.detect(self.image(name)).roster
+                self.assertEqual(fast, full)
+
+    def test_obscured_element_icon_uses_full_search_instead_of_guessing(self):
+        image = cv2.resize(self.image('clear'), (720, 1600), interpolation=cv2.INTER_AREA)
+        card = self.detector.detect(image).roster[0]
+        x1, y1, x2, y2 = card.bounds
+        crop = image[round(y1*1600):round(y2*1600), round(x1*720):round(x2*720)].copy()
+        self.assertEqual(self.detector._card_element(crop), 'water')
+        crop[:32, :32] = 0
+        self.assertIsNone(self.detector._card_element(crop))
+        self.detector.card_cache.clear()
+        family, form, confidence = self.detector._recognise_card(crop)
+        self.assertEqual((family, form), (card.family, card.form))
+        self.assertGreaterEqual(confidence, .7)
+
     def test_connected_rarity_frames_are_two_selectable_cards(self):
         obs = self.detector.detect(self.image('rarity_cards'))
         self.assertEqual(obs.unit_count, 4)

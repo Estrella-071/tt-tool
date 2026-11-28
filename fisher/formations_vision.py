@@ -96,6 +96,9 @@ class FormationDetector:
                                               edgeThreshold=12)
         self.matcher = cv2.BFMatcher(cv2.NORM_L2)
         self.references = []
+        self.element_icons = {element: read_image(self.assets / f'element_{element}.png')
+                              for element in ('water', 'fire', 'grass', 'rock', 'lightning')}
+        self.references_by_element = {}
         self.card_cache = []
         if catalog is None:
             from .formations_data import FormationGuide
@@ -106,7 +109,9 @@ class FormationDetector:
             mask = source[:, :, 3] if source.shape[2] == 4 else None
             keypoints, descriptors = self.sift.detectAndCompute(gray, mask)
             if descriptors is not None and len(keypoints) >= 4:
-                self.references.append((unit, keypoints, descriptors))
+                reference = (unit, keypoints, descriptors)
+                self.references.append(reference)
+                self.references_by_element.setdefault(unit.get('element', '').lower(), []).append(reference)
 
     def _anchor(self, image, name, threshold=.78):
         x1, y1, x2, y2 = self.ANCHORS[name]
@@ -221,6 +226,18 @@ class FormationDetector:
         value = int(match.group(1))
         return value if 0 <= value <= 15 else None
 
+    def _card_element(self, crop):
+        # Read the card's own icon; a filter tap may have been ignored.
+        corner = cv2.resize(crop, (108, 129), interpolation=cv2.INTER_AREA)[:30, :30]
+        scores = []
+        for element, icon in self.element_icons.items():
+            matches = cv2.matchTemplate(corner, icon, cv2.TM_CCOEFF_NORMED)
+            scores.append((float(cv2.minMaxLoc(matches)[1]), element))
+        scores.sort(reverse=True)
+        if scores[0][0] >= .94 and scores[0][0] - scores[1][0] >= .06:
+            return scores[0][1]
+        return None
+
     def _recognise_card(self, crop):
         signature = cv2.resize(crop, (40, 48), interpolation=cv2.INTER_AREA)
         for old, result in self.card_cache:
@@ -231,7 +248,9 @@ class FormationDetector:
         if descriptors is None or len(keypoints) < 4:
             return None, None, 0.
         candidates = {}
-        for unit, reference_points, reference in self.references:
+        element = self._card_element(crop)
+        references = self.references_by_element.get(element, self.references)
+        for unit, reference_points, reference in references:
             pairs = self.matcher.knnMatch(reference, descriptors, k=2)
             good = [m for pair in pairs if len(pair) == 2
                     for m, n in [pair] if m.distance < .73*n.distance]
