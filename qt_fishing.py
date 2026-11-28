@@ -719,7 +719,7 @@ class FishingWindow(QtWidgets.QMainWindow):
             form.addRow(self.tr(label), field)
             fields[key] = field
         content.addLayout(form)
-        content.addWidget(self.label('戰鬥失敗時等待你手動調整；在遊戲開始戰鬥後自動接續。', 'muted'))
+        content.addWidget(self.label('套用本關攻略仍失敗時，等待手動調整；在遊戲開始戰鬥後自動接續。', 'muted'))
         content.addWidget(self.label('暫停或結束只會停止工具操作；已開啟的遊戲內自動戰鬥仍會繼續。', 'muted'))
 
         def update_limits(checked):

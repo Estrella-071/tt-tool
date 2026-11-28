@@ -62,6 +62,8 @@ class FormationsController:
         self.search_swipes = 0
         self.placement_retries = {}
         self.failures = {}
+        self.guide_attempted_stage = None
+        self.failure_recovery = False
         self.manual_intervention = False
         self.manual_stage = None
         self._manual_retry_sent = False
@@ -208,8 +210,11 @@ class FormationsController:
             return limit
         if not self.observe_stage(obs, now) or now < self.next_action_at:
             return None
-        if self.manual_intervention:
-            return self._observe_manual_wait(obs)
+        if self.manual_intervention or self.failure_recovery:
+            action = self._observe_failure_recovery(obs, now)
+            if (action is not None or obs.state != 'PREP'
+                    or self.manual_intervention or self.failure_recovery):
+                return action
         if obs.state == "UNKNOWN":
             if self.unknown_at is None:
                 self.unknown_at = now
@@ -236,7 +241,9 @@ class FormationsController:
             loss_stage = obs.stage
             if loss_stage is not None and not self._plausible_stage(loss_stage):
                 loss_stage = None
-            self.manual_intervention = True
+            self.manual_intervention = (loss_stage is not None
+                                        and self.guide_attempted_stage == tuple(loss_stage))
+            self.failure_recovery = not self.manual_intervention
             self.manual_stage = loss_stage or self.battle_stage or self.stage
             self._manual_retry_sent = False
             self._manual_failure_counted = False
@@ -254,7 +261,7 @@ class FormationsController:
             if loss_stage is not None:
                 self._record_manual_progress(tuple(loss_stage))
                 self._count_manual_failure(tuple(loss_stage))
-            return self._observe_manual_wait(obs)
+            return self._observe_failure_recovery(obs, now)
         if obs.state == "WIN":
             if not self.result_seen:
                 self.completed += 1
@@ -406,15 +413,24 @@ class FormationsController:
             self._manual_progress_stage = None
             self._manual_previous_win = False
 
-    def _observe_manual_wait(self, obs):
-        """Leave the user's board alone until a new battle visibly starts."""
+    def _observe_failure_recovery(self, obs, now):
+        """Try this stage's guide before handing a failed guided attempt to the user."""
         self.verification_current = False
-        self.reason = self.MANUAL_WAIT_REASON
+        self.reason = (self.MANUAL_WAIT_REASON if self.manual_intervention
+                       else '挑戰失敗，先套用本關攻略')
         current = tuple(obs.stage) if isinstance(obs.stage, (tuple, list)) else None
         confirmed = (current is not None and current == self.confirmed_stage
                      and self._plausible_stage(current))
+        if obs.state == 'PREP' and not confirmed and not self.manual_intervention:
+            if self.stage_missing_at is None:
+                self.stage_missing_at = now
+            if now-self.stage_missing_at >= 8.:
+                return self._pause('無法確認目前關卡，已暫停')
+            return None
         if obs.state == 'BATTLE' and confirmed:
+            self._record_manual_progress(current)
             self._count_manual_failure(current)
+            self.failure_recovery = False
             self.manual_intervention = False
             self.manual_stage = None
             self._manual_retry_sent = False
@@ -432,6 +448,25 @@ class FormationsController:
             self.manual_stage = current
             self._record_manual_progress(current)
             self._count_manual_failure(current)
+            if not self.manual_intervention and self.guide_attempted_stage != current:
+                self.failure_recovery = False
+                self.manual_stage = None
+                self.battle_stage = None
+                self.battle_seen = self.result_seen = False
+                self.pending = None
+                # Continue through the normal verified guide-placement path.
+                return None
+            self.failure_recovery = False
+            self.manual_intervention = True
+            self.reason = self.MANUAL_WAIT_REASON
+        if not self.manual_intervention and obs.state in ('MAP', 'HOME'):
+            if self.pending is not None:
+                if self.pending.name == 'retry' and obs.state == 'MAP':
+                    self.pending = None
+                else:
+                    return self._wait_navigation(now)
+            target = 'map_start' if obs.state == 'MAP' else 'home_battle'
+            return self._tap(obs, target, '進入主線佈陣')
         if obs.state != 'LOSS':
             self.pending = None
             return None
@@ -441,7 +476,9 @@ class FormationsController:
             point = obs.targets.get('retry')
             if point is not None:
                 return FormationAction('retry', point=point,
-                                       reason='挑戰失敗，返回佈陣等待手動調整')
+                                       reason=('挑戰失敗，返回佈陣等待手動調整'
+                                               if self.manual_intervention else
+                                               '挑戰失敗，返回佈陣套用本關攻略'))
         return None
 
     def _record_progress(self, previous, current, *, first_already_counted=False):
@@ -546,8 +583,10 @@ class FormationsController:
         elif action.name == "search_scroll":
             self.search_swipes += 1
         elif action.name == "start":
+            if self.verification_current and self.verified_stage == self.stage:
+                self.guide_attempted_stage = tuple(self.stage)
             self.started += 1
             self.battle_stage = self.stage
             self.result_seen = self.battle_seen = False
-        elif action.name == 'retry' and self.manual_intervention:
+        elif action.name == 'retry' and (self.manual_intervention or self.failure_recovery):
             self._manual_retry_sent = True

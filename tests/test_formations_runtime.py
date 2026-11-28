@@ -309,7 +309,10 @@ class RuntimeTests(unittest.TestCase):
         detector.detect.side_effect = detect
         messages = []
         self.runner.emit = messages.append
+        controller = FormationsController(FormationGuide(), self.runner.settings, direct_drag=True)
+        controller.guide_attempted_stage = (27, 11)
         with patch('fisher.formations_runtime.FormationDetector', return_value=detector), \
+                patch('fisher.formations_runtime.FormationsController', return_value=controller), \
                 patch('fisher.formations_runtime.time.perf_counter', side_effect=lambda: clock[0]):
             self.runner._run()
         self.assertTrue(any(message.get('active') and message['session_stats']['waiting_for_manual']
