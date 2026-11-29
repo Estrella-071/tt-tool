@@ -780,7 +780,10 @@ class ControllerTests(unittest.TestCase):
         self.assertFalse(self.controller.manual_intervention)
 
     def test_native_failure_gets_verified_current_guide_attempt_before_manual_wait(self):
-        self.controller = FormationsController(Guide(), self.settings, direct_drag=True)
+        guide = Guide()
+        previous = SimpleNamespace(cells=((0, 2, 'fish'),))
+        guide.get = lambda chapter, stage: previous if stage == 45 else guide.formation
+        self.controller = FormationsController(guide, self.settings, direct_drag=True)
         self.controller.stage = self.controller.battle_stage = (26, 45)
         self.controller.guide_attempted_stage = (26, 45)
         retry = self.stable(observation(state='LOSS', stage=(26, 47)))
@@ -822,6 +825,49 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(self.controller.guide_attempted_stage, (26, 45))
         self.controller.reset()
         self.assertIsNone(self.controller.guide_attempted_stage)
+
+    def test_same_real_guide_across_stages_never_rebuilds_or_restarts_after_loss(self):
+        from fisher.formations_data import FormationGuide
+        guide = FormationGuide()
+        self.assertEqual(guide.get(29, 1).cells, guide.get(29, 2).cells)
+        for readable_loss in (True, False):
+            with self.subTest(readable_loss=readable_loss):
+                self.controller = FormationsController(guide, self.settings, direct_drag=True)
+                self.controller.stage = self.controller.verified_stage = (29, 1)
+                self.controller.formation = guide.get(29, 1)
+                self.controller.verification_current = True
+                self.commit(FormationAction('start'))
+                self.assertIsNone(self.stable(observation(state='BATTLE', stage=(29, 2))))
+                retry = self.stable(observation(state='LOSS',
+                                                stage=(29, 2) if readable_loss else None))
+                self.assertEqual(retry.name, 'retry')
+                if readable_loss:
+                    self.assertTrue(self.controller.manual_intervention)
+                self.commit(retry)
+                self.assertIsNone(self.stable(observation(count=15, stage=(29, 2))))
+                self.assertTrue(self.controller.manual_intervention)
+                self.assertFalse(self.controller.failure_recovery)
+                self.assertIsNone(self.controller.observe(
+                    observation(count=15, stage=(29, 2)), self.now + 60.))
+                self.assertEqual(self.controller.started, 1)
+                self.assertEqual(self.controller.guide_attempted_stage, (29, 1))
+                self.assertEqual(self.controller.completed, 1)
+
+    def test_equivalent_guide_ignores_cell_order_forms_and_source_metadata(self):
+        first = SimpleNamespace(cells=((1, 2, 'fish'), (2, 3, 'eel')),
+                                forms=((1, 2, 'fish_t1'), (2, 3, 'eel_t1')), source_id='first')
+        second = SimpleNamespace(cells=tuple(reversed(first.cells)),
+                                 forms=((1, 2, 'fish_t4'), (2, 3, 'eel_t4')), source_id='second')
+        self.controller.guide.get = lambda chapter, stage: first if stage == 45 else second
+        self.controller.stage = self.controller.verified_stage = (26, 45)
+        self.controller.formation = first
+        self.controller.verification_current = True
+        self.commit(FormationAction('start'))
+        self.stable(observation(state='BATTLE', stage=(26, 46)))
+        retry = self.stable(observation(state='LOSS', stage=(26, 46)))
+        self.assertTrue(self.controller.manual_intervention)
+        self.commit(retry)
+        self.assertIsNone(self.stable(observation(count=2, stage=(26, 46))))
 
     def test_failed_native_stage_uses_its_own_real_guide_not_the_previous_board(self):
         from fisher.formations_data import FormationGuide

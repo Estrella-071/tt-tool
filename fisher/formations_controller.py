@@ -273,7 +273,7 @@ class FormationsController:
             if loss_stage is not None and not self._plausible_stage(loss_stage):
                 loss_stage = None
             self.manual_intervention = (loss_stage is not None
-                                        and self.guide_attempted_stage == tuple(loss_stage))
+                                        and self._has_attempted_guide(loss_stage))
             self.failure_recovery = not self.manual_intervention
             self.manual_stage = loss_stage or self.battle_stage or self.stage
             self._manual_retry_sent = False
@@ -448,6 +448,19 @@ class FormationsController:
             return self._hold("找不到攻略所需塔塔：" + missing)
         return FormationAction("search_scroll", (.86, .74), (.24, .74), reason="尋找攻略所需塔塔")
 
+    def _has_attempted_guide(self, stage):
+        """Native continuation retains the board across stage labels."""
+        attempted_stage = self.guide_attempted_stage
+        if attempted_stage is None:
+            return False
+        if attempted_stage == tuple(stage):
+            return True
+        attempted = self.guide.get(*attempted_stage)
+        current = self.guide.get(*stage)
+        # Evolution and source metadata do not change the playable board.
+        return (attempted is not None and current is not None
+                and set(attempted.cells) == set(current.cells))
+
     def _count_manual_failure(self, stage):
         if not self._manual_failure_counted:
             self.failures[stage] = self.failures.get(stage, 0) + 1
@@ -496,7 +509,7 @@ class FormationsController:
             self.manual_stage = current
             self._record_manual_progress(current)
             self._count_manual_failure(current)
-            if not self.manual_intervention and self.guide_attempted_stage != current:
+            if not self.manual_intervention and not self._has_attempted_guide(current):
                 self.failure_recovery = False
                 self.manual_stage = None
                 self.battle_stage = None

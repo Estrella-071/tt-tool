@@ -278,6 +278,63 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(messages[-1]['session_stats']['cleared'], 25)
         self.assertTrue(messages[-1]['session_stats']['running'])
 
+    def test_same_guide_native_loss_stays_active_without_automatic_battle_retry(self):
+        self.runner.foreground_ready = lambda now: True
+        self.runner.session_started.set()
+        controller = FormationsController(FormationGuide(), self.runner.settings, direct_drag=True)
+        controller.stage = controller.verified_stage = (29, 1)
+        controller.formation = controller.guide.get(29, 1)
+        controller.verification_current = True
+        controller.session_start_stage = (28, 39)
+        controller.session_at = 900.
+        controller.completed = 36
+        controller.commit(FormationAction('start'), 999.)
+        battle = FormationObservation(state='BATTLE', stage=(29, 2))
+        loss = FormationObservation(state='LOSS', stage=(29, 2),
+                                    targets={'retry': (.3, .9)})
+        prep = FormationObservation(state='PREP', stage=(29, 2), unit_count=15,
+                                    targets={'clear': (.93, .57), 'start': (.8, .95)})
+        plan = [battle]*4 + [loss]*3 + [prep]*6 + [battle]*3
+        clock, current, sequence = [999.], [battle], [0]
+        self.runner.capture = Mock(width=720, height=1602)
+        self.runner.capture.available.wait.return_value = None
+        self.runner.capture.thread.is_alive.return_value = False
+
+        def snapshot():
+            sequence[0] += 1
+            clock[0] = 1000. + sequence[0]*.4
+            current[0] = plan[sequence[0]-1]
+            if sequence[0] == len(plan):
+                self.runner.stop.set()
+            return Frame(self.frame.image, clock[0], clock[0], .01, sequence[0]), None
+
+        self.runner.capture.snapshot.side_effect = snapshot
+        detector = Mock()
+        detector.detect.side_effect = lambda *args, **kwargs: current[0]
+        actions, messages = [], []
+
+        def send(action, frame, box):
+            actions.append(action.name)
+            controller.commit(action, clock[0])
+            return True
+
+        self.runner.emit = messages.append
+        with patch('fisher.formations_runtime.FormationDetector', return_value=detector), \
+                patch('fisher.formations_runtime.FormationsController', return_value=controller), \
+                patch('fisher.formations_runtime.time.perf_counter', side_effect=lambda: clock[0]), \
+                patch.object(self.runner, '_send_action', side_effect=send), \
+                patch.object(self.runner, '_pause') as pause:
+            self.runner._run()
+        pause.assert_not_called()
+        # Retry only opens preparation; there is no clear, placement or start.
+        self.assertEqual(actions, ['retry'])
+        self.assertTrue(all(message['active'] for message in messages))
+        self.assertTrue(any(message['session_stats']['waiting_for_manual'] for message in messages))
+        self.assertFalse(messages[-1]['session_stats']['waiting_for_manual'])
+        self.assertEqual(controller.started, 2)  # Verified start plus manual start.
+        self.assertEqual(messages[-1]['session_stats']['cleared'], 37)
+        self.assertEqual(messages[-1]['session_stats']['start_stage'], [28, 39])
+
     def test_fast_drag_uses_one_vertical_first_path_in_physical_pixels(self):
         self.runner.controller.direct_drag = True
         self.runner.settings['humanize'] = False
