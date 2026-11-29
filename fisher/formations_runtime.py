@@ -139,7 +139,9 @@ class FormationsRunner(PhoneRunner):
                 # after the capture and gesture connection have recovered.
                 self._connection_failure = StreamFailure('ADB 連線中斷，正在等待恢復', str(exc))
             else:
-                self._pause("ADB 操作結果未確認，已暫停：" + str(exc))
+                self.controller.input_recovery_at = time.perf_counter()
+                self.controller._hold("操作結果未確認，重新確認畫面")
+                self.status = self.controller.reason
             return False
         done = time.perf_counter()
         self.action_ms = (done - before) * 1000
@@ -331,11 +333,13 @@ class FormationsRunner(PhoneRunner):
                         inventory_read = False
                     if self.active.is_set() and self.foreground_ready(now):
                         if frame.captured_at > self._input_completed_at + .20:
+                            was_waiting = controller.waiting_for_recovery
                             was_manual = getattr(controller, 'manual_intervention', False)
                             action = controller.observe(obs, now)
-                            if was_manual or getattr(controller, 'manual_intervention', False):
+                            if (was_manual or getattr(controller, 'manual_intervention', False)
+                                    or controller.waiting_for_recovery):
                                 self.status = controller.reason
-                            elif self.status == '已偵測到手動開戰，繼續自動推關':
+                            elif was_waiting or self.status == '已偵測到手動開戰，繼續自動推關':
                                 self.status = active_message
                             if action is not None:
                                 if action.pause:

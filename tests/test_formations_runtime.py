@@ -138,12 +138,13 @@ class RuntimeTests(unittest.TestCase):
         self.runner.adb.swipe.assert_not_called()
         self.runner.controller.commit.assert_not_called()
 
-    def test_uncertain_drag_pauses_without_repeating_or_committing(self):
+    def test_uncertain_drag_waits_without_repeating_or_committing(self):
         self.runner.adb.swipe.side_effect = OSError("timeout")
         self.assertFalse(self.runner._send_action(self.action, self.frame, (0, 0, 720, 1602)))
         self.runner.controller.commit.assert_not_called()
         self.runner.controller.invalidate.assert_called_once()
-        self.assertFalse(self.runner.active.is_set())
+        self.assertTrue(self.runner.active.is_set())
+        self.runner.controller._hold.assert_called_once()
 
     def test_disconnected_input_waits_for_reconnect_without_replaying_the_drag(self):
         self.runner.adb.swipe.side_effect = OSError("adb: device offline")
@@ -215,6 +216,67 @@ class RuntimeTests(unittest.TestCase):
         self.runner.adb.tap.assert_not_called()
         first.start.assert_called_once()
         recovered.start.assert_called_once()
+
+    def test_result_timeout_keeps_runner_active_and_enters_next_boss(self):
+        self.runner.foreground_ready = lambda now: True
+        self.runner.session_started.set()
+        controller = FormationsController(FormationGuide(), self.runner.settings, direct_drag=True)
+        controller.stage = (28, 61)
+        controller.battle_stage = controller.confirmed_stage = (28, 69)
+        controller.battle_seen = True
+        controller.session_start_stage = (28, 39)
+        controller.session_at = 900.
+        controller.completed = 24
+        self.runner.capture = Mock(width=720, height=1602)
+        self.runner.capture.available.wait.return_value = None
+        self.runner.capture.thread.is_alive.return_value = False
+        preparation = FormationObservation(state='PREP', stage=(28, 69), unit_count=15)
+        boss_map = FormationObservation(state='MAP', targets={'map_start': (.5, .95)})
+        boss_prep = FormationObservation(state='PREP', stage=(28, 70), unit_count=15,
+                                         targets={'clear': (.93, .57)})
+        plan = ([(1000.+i*.4, preparation) for i in range(5)]
+                + [(1011., preparation), (1011.4, boss_map), (1011.8, boss_map),
+                   (1012.2, boss_map), (1013., boss_prep), (1013.4, boss_prep),
+                   (1013.8, boss_prep), (1014.2, boss_prep)])
+        clock, current, sequence = [999.], [preparation], [0]
+
+        def snapshot():
+            sequence[0] += 1
+            if sequence[0] > len(plan):
+                self.runner.stop.set()
+                return None, None
+            clock[0], current[0] = plan[sequence[0]-1]
+            if sequence[0] == len(plan):
+                self.runner.stop.set()
+            return Frame(self.frame.image, clock[0], clock[0], .01, sequence[0]), None
+
+        self.runner.capture.snapshot.side_effect = snapshot
+        detector = Mock()
+        detector.detect.side_effect = lambda *args, **kwargs: current[0]
+        actions, messages = [], []
+
+        def send(action, frame, box):
+            actions.append(action.name)
+            controller.commit(action, clock[0])
+            return True
+
+        self.runner.emit = messages.append
+        with patch('fisher.formations_runtime.FormationDetector', return_value=detector), \
+                patch('fisher.formations_runtime.FormationsController', return_value=controller), \
+                patch('fisher.formations_runtime.time.perf_counter', side_effect=lambda: clock[0]), \
+                patch.object(self.runner, '_send_action', side_effect=send), \
+                patch.object(self.runner, '_pause') as pause:
+            self.runner._run()
+        pause.assert_not_called()
+        self.assertEqual(actions, ['map_start', 'clear'])
+        self.assertTrue(any(message.get('status') == '戰鬥結果尚未確認，持續等待'
+                            for message in messages))
+        self.assertTrue(all(message.get('active') for message in messages))
+        self.assertEqual(messages[-1]['status'], '自動推關中')
+        self.assertEqual(messages[-1]['session_stats']['start_stage'], [28, 39])
+        self.assertEqual(messages[-1]['session_stats']['current_stage'], [28, 70])
+        self.assertEqual(messages[-1]['session_stats']['cleared'], 25)
+        self.assertTrue(messages[-1]['session_stats']['running'])
 
     def test_fast_drag_uses_one_vertical_first_path_in_physical_pixels(self):
         self.runner.controller.direct_drag = True

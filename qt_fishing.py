@@ -692,7 +692,7 @@ class FishingWindow(QtWidgets.QMainWindow):
     def formations_settings_dialog(self):
         dialog, content = self.maintenance.panel('主線推關設定', width=540)
         settings = self.settings()
-        description = self.label('四種型態視為同一塔塔；缺少攻略或無法確認佈陣時暫停。')
+        description = self.label('四種型態視為同一塔塔；缺少攻略或無法確認佈陣時持續等待。')
         content.addWidget(description)
         observe = QtWidgets.QCheckBox(self.tr('觀察辨識，不操作手機'))
         observe.setChecked(settings.get('formations_observe_only', False))

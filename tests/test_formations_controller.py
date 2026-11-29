@@ -75,7 +75,8 @@ class ControllerTests(unittest.TestCase):
         self.assertIsNone(self.controller.observe(observation(count=1), self.now))
         self.assertEqual(self.controller.pending.name, "start")
         self.now += 9.
-        self.assertTrue(self.controller.observe(observation(count=1), self.now).pause)
+        self.assertIsNone(self.controller.observe(observation(count=1), self.now))
+        self.assertTrue(self.controller.waiting_for_recovery)
         self.assertEqual(self.controller.started, 1)
 
     def test_clear_must_be_acknowledged_before_drag(self):
@@ -111,7 +112,8 @@ class ControllerTests(unittest.TestCase):
             self.assertEqual(self.controller.clear_retries, expected_retry)
         self.now += 5.
         action = self.controller.observe(observation(count=15), self.now)
-        self.assertTrue(action.pause)
+        self.assertIsNone(action)
+        self.assertTrue(self.controller.waiting_for_recovery)
         self.assertFalse(self.controller.placed)
 
     def test_rejected_clear_input_does_not_use_the_retry_budget(self):
@@ -158,7 +160,8 @@ class ControllerTests(unittest.TestCase):
             self.assertEqual(retry.cell, (1, 2))
             self.commit(retry)
         self.now += 6.
-        self.assertTrue(self.controller.observe(obs, self.now).pause)
+        self.assertIsNone(self.controller.observe(obs, self.now))
+        self.assertTrue(self.controller.waiting_for_recovery)
 
     def test_visible_target_is_placed_before_resetting_to_find_hidden_targets(self):
         guide = Guide()
@@ -180,7 +183,8 @@ class ControllerTests(unittest.TestCase):
         self.commit(action)
         self.now += 6.
         result = self.controller.observe(observation(count=1, cards=(card(),)), self.now)
-        self.assertTrue(result.pause)
+        self.assertIsNone(result)
+        self.assertTrue(self.controller.waiting_for_recovery)
 
     def test_direct_wide_drag_still_requires_count_and_final_cell_acknowledgement(self):
         guide = Guide()
@@ -288,14 +292,15 @@ class ControllerTests(unittest.TestCase):
         action = self.controller.observe(observation(cards=(card(),)), self.now)
         self.assertEqual((action.name, action.family), ('place', 'fish'))
 
-    def test_missing_target_stops_after_searching_right_and_back_left_once(self):
+    def test_missing_target_waits_after_searching_right_and_back_left_once(self):
         self.controller = FormationsController(Guide(), self.settings, direct_drag=True)
         self.commit(self.stable(observation()))
         for expected in ['search_scroll'] * 5 + ['reset_scroll'] * 5:
             action = self.controller.observe(observation(), self.now)
             self.assertEqual(action.name, expected)
             self.commit(action)
-        self.assertTrue(self.controller.observe(observation(), self.now).pause)
+        self.assertIsNone(self.controller.observe(observation(), self.now))
+        self.assertTrue(self.controller.waiting_for_recovery)
         self.assertEqual(self.controller.roster_right_swipes, 0)
 
     def test_scroll_inertia_must_settle_before_a_visible_card_can_be_dragged(self):
@@ -325,7 +330,8 @@ class ControllerTests(unittest.TestCase):
         self.assertIsNone(self.controller.observe(observation(cards=(moving,)), self.now))
         self.now += 5.
         moving.bounds = (.12, .69, .27, .77)
-        self.assertTrue(self.controller.observe(observation(cards=(moving,)), self.now).pause)
+        self.assertIsNone(self.controller.observe(observation(cards=(moving,)), self.now))
+        self.assertTrue(self.controller.waiting_for_recovery)
 
     def test_filter_waits_for_selected_tab_matching_cards_and_stable_content(self):
         self.controller = FormationsController(Guide(), self.settings, direct_drag=True)
@@ -361,7 +367,8 @@ class ControllerTests(unittest.TestCase):
             self.assertEqual(retry.name, 'water')
             self.commit(retry)
         self.now += 5.
-        self.assertTrue(self.controller.observe(obs, self.now).pause)
+        self.assertIsNone(self.controller.observe(obs, self.now))
+        self.assertTrue(self.controller.waiting_for_recovery)
 
     def test_unconfirmed_landing_rebuilds_twice_without_accepting_wrong_family(self):
         self.controller = FormationsController(Guide(), self.settings, direct_drag=True)
@@ -376,7 +383,8 @@ class ControllerTests(unittest.TestCase):
                 self.assertFalse(self.controller.placed)
                 self.commit(action)
             else:
-                self.assertTrue(action.pause)
+                self.assertIsNone(action)
+                self.assertTrue(self.controller.waiting_for_recovery)
         self.assertEqual(self.controller.rebuild_attempts[(26, 45)], 2)
         self.assertIsNone(self.controller.guide_attempted_stage)
 
@@ -472,7 +480,7 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(start.name, "start")
         self.assertEqual(len(self.controller.placed), 15)
 
-    def test_unconfirmed_relocation_pauses_without_another_roster_drag(self):
+    def test_unconfirmed_relocation_waits_without_another_roster_drag(self):
         self.controller.guide.formation = SimpleNamespace(cells=((4, 4, "fish"),))
         stage = self.prepared()
         self.commit(stage)
@@ -482,7 +490,8 @@ class ControllerTests(unittest.TestCase):
         self.now += 6.
         result = self.controller.observe(
             observation(count=1, cards=(card(),), placement=("fish", 0, 2)), self.now)
-        self.assertTrue(result.pause)
+        self.assertIsNone(result)
+        self.assertTrue(self.controller.waiting_for_recovery)
         self.assertFalse(self.controller.placed)
 
     def test_relocation_requires_the_extra_unit_to_remain_on_board(self):
@@ -493,17 +502,20 @@ class ControllerTests(unittest.TestCase):
             observation(count=1, placement=("fish", 0, 2)), self.now)
         self.commit(relocate)
         result = self.controller.observe(observation(count=0, cards=(card(),)), self.now)
-        self.assertTrue(result.pause)
+        self.assertIsNone(result)
+        self.assertTrue(self.controller.waiting_for_recovery)
         self.assertFalse(self.controller.placed)
 
     def test_missing_guide_never_clears_board(self):
         action = self.stable(observation(count=15, stage=(1, 1)))
-        self.assertTrue(action.pause)
-        self.assertIn("1-1", action.reason)
+        self.assertIsNone(action)
+        self.assertTrue(self.controller.waiting_for_recovery)
+        self.assertIn("1-1", self.controller.reason)
 
     def test_missing_guide_retains_confirmed_stage_for_coverage_forecast(self):
         action = self.stable(observation(count=15, stage=(76, 5)))
-        self.assertTrue(action.pause)
+        self.assertIsNone(action)
+        self.assertTrue(self.controller.waiting_for_recovery)
         self.assertEqual(self.controller.confirmed_stage, (76, 5))
         self.assertIsNone(self.controller.stage)
         self.assertIsNone(self.controller.battle_stage)
@@ -527,13 +539,112 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(self.controller.completed, 1)
         self.assertIsNone(self.controller.result_pending_at)
 
-    def test_unresolved_preparation_after_battle_still_has_a_bounded_wait(self):
+    def test_unresolved_preparation_keeps_observing_until_the_result_is_known(self):
         self.stable(observation(state='BATTLE'))
         self.assertIsNone(self.stable(observation(count=15)))
         self.now += 8.
         action = self.controller.observe(observation(count=15), self.now)
-        self.assertTrue(action.pause)
-        self.assertIn('戰鬥結果尚未確認', action.reason)
+        self.assertIsNone(action)
+        self.assertTrue(self.controller.waiting_for_recovery)
+        self.assertIn('戰鬥結果尚未確認', self.controller.reason)
+
+    def test_long_result_wait_recovers_to_the_next_boss_without_manual_resume(self):
+        from fisher.formations_data import FormationGuide
+        self.controller = FormationsController(FormationGuide(), self.settings, direct_drag=True)
+        self.controller.stage = (28, 61)
+        self.controller.battle_stage = self.controller.confirmed_stage = (28, 69)
+        self.controller.session_start_stage = (28, 39)
+        self.controller.completed = 24
+        self.controller.battle_seen = True
+        self.controller.placed = {'untouched': (0, 0)}
+        self.assertIsNone(self.stable(observation(count=15, stage=(28, 69))))
+        self.now += 120.
+        self.assertIsNone(self.controller.observe(observation(count=15, stage=(28, 69)), self.now))
+        self.assertTrue(self.controller.waiting_for_recovery)
+        self.assertEqual(self.controller.placed, {'untouched': (0, 0)})
+        enter = self.stable(observation(state='MAP', stage=None))
+        self.assertEqual(enter.name, 'map_start')
+        self.commit(enter)
+        clear = self.stable(observation(count=15, stage=(28, 70)))
+        self.assertEqual(clear.name, 'clear')
+        self.assertEqual(self.controller.completed, 25)
+        self.assertEqual(self.controller.stage, (28, 70))
+        self.assertEqual(self.controller.session_start_stage, (28, 39))
+        self.assertFalse(self.controller.waiting_for_recovery)
+
+    def test_returned_map_allows_same_stage_recovery_without_claiming_a_win(self):
+        self.stable(observation(state='BATTLE'))
+        self.assertIsNone(self.stable(observation(count=15)))
+        self.now += 10.
+        self.assertIsNone(self.controller.observe(observation(count=15), self.now))
+        self.assertTrue(self.controller.waiting_for_recovery)
+        enter = self.stable(observation(state='MAP', stage=None))
+        self.commit(enter)
+        action = self.stable(observation(count=15))
+        self.assertEqual(action.name, 'clear')
+        self.assertEqual(self.controller.completed, 0)
+        self.assertFalse(self.controller.waiting_for_recovery)
+        self.assertFalse(self.controller.manual_intervention)
+
+    def test_late_clear_receipt_continues_placement_after_waiting(self):
+        self.commit(self.stable(observation(count=15)))
+        for _ in range(2):
+            self.now += 1.5
+            self.commit(self.controller.observe(observation(count=15), self.now))
+        self.now += 6.
+        self.assertIsNone(self.controller.observe(observation(count=15), self.now))
+        self.assertTrue(self.controller.waiting_for_recovery)
+        action = self.controller.observe(observation(count=0), self.now + 1.)
+        self.assertEqual(action.name, 'water')
+        self.assertFalse(self.controller.waiting_for_recovery)
+
+    def test_unknown_screen_keeps_waiting_and_resumes_on_confirmed_battle(self):
+        self.assertIsNone(self.stable(observation(state='UNKNOWN', stage=None)))
+        self.now += 300.
+        self.assertIsNone(self.controller.observe(observation(state='UNKNOWN', stage=None), self.now))
+        self.assertTrue(self.controller.waiting_for_recovery)
+        self.assertIsNone(self.stable(observation(state='BATTLE')))
+        self.assertFalse(self.controller.waiting_for_recovery)
+
+    def test_missed_map_entry_retries_the_current_confirmed_button(self):
+        enter = self.stable(observation(state='MAP', stage=None))
+        self.commit(enter)
+        self.assertIsNone(self.controller.observe(observation(state='MAP', stage=None), self.now))
+        self.now += 10.
+        retry = self.controller.observe(observation(state='MAP', stage=None), self.now)
+        self.assertEqual(retry.name, 'map_start')
+        self.assertFalse(retry.pause)
+
+    def test_unknown_input_rebuilds_from_fresh_preparation_without_replaying(self):
+        self.controller.input_recovery_at = self.now
+        self.assertIsNone(self.stable(observation(count=1)))
+        self.assertTrue(self.controller.waiting_for_recovery)
+        self.now += 1.
+        action = self.controller.observe(observation(count=1), self.now)
+        self.assertEqual(action.name, 'clear')
+        self.assertIsNone(self.controller.input_recovery_at)
+        self.assertFalse(self.controller.waiting_for_recovery)
+
+    def test_unknown_input_waits_for_controls_then_automatically_recovers(self):
+        self.controller.input_recovery_at = self.now
+        unconfirmed = observation(count=None)
+        self.assertIsNone(self.stable(unconfirmed))
+        self.now += 60.
+        self.assertIsNone(self.controller.observe(unconfirmed, self.now))
+        self.assertTrue(self.controller.waiting_for_recovery)
+        self.assertIsNone(self.stable(observation(state='BATTLE')))
+        self.assertIsNone(self.controller.input_recovery_at)
+        self.assertFalse(self.controller.waiting_for_recovery)
+
+    def test_configured_limits_still_pause_the_session(self):
+        for by_time in (False, True):
+            with self.subTest(by_time=by_time):
+                settings = dict(self.settings, continuous=False, max_casts=1, max_session_minutes=1)
+                controller = FormationsController(Guide(), settings)
+                controller.session_at = 0. if by_time else None
+                controller.started = 0 if by_time else 1
+                action = controller.observe(observation(), 120.)
+                self.assertTrue(action.pause)
 
     def test_brief_preparation_interruption_can_return_to_the_same_battle(self):
         self.stable(observation(state='BATTLE'))
@@ -594,11 +705,12 @@ class ControllerTests(unittest.TestCase):
                 self.controller.observe_stage(invalid, 10.4, read_only=True)
                 self.assertIsNone(self.controller.confirmed_stage)
 
-    def test_missing_stage_waits_for_settling_before_pausing_without_input(self):
+    def test_missing_stage_keeps_waiting_without_input(self):
         obs = observation(count=15, stage=None)
         self.assertIsNone(self.stable(obs))
         self.assertIsNone(self.controller.observe(obs, self.now + 7))
-        self.assertTrue(self.controller.observe(obs, self.now + 9).pause)
+        self.assertIsNone(self.controller.observe(obs, self.now + 9))
+        self.assertTrue(self.controller.waiting_for_recovery)
 
     def test_locked_boss_auto_button_starts_manual_battle(self):
         self.prepared()
@@ -620,7 +732,8 @@ class ControllerTests(unittest.TestCase):
             action = self.controller.observe(observation(), self.now)
             self.assertEqual(action.name, "search_scroll")
             self.commit(action)
-        self.assertTrue(self.controller.observe(observation(), self.now).pause)
+        self.assertIsNone(self.controller.observe(observation(), self.now))
+        self.assertTrue(self.controller.waiting_for_recovery)
 
     def test_native_auto_battle_is_enabled_before_start(self):
         self.prepared()
@@ -742,7 +855,8 @@ class ControllerTests(unittest.TestCase):
         self.assertIsNone(self.stable(observation(count=15, stage=None)))
         self.now += 8.
         action = self.controller.observe(observation(count=15, stage=None), self.now)
-        self.assertTrue(action.pause)
+        self.assertIsNone(action)
+        self.assertTrue(self.controller.waiting_for_recovery)
         self.assertFalse(self.controller.manual_intervention)
         self.assertIsNone(self.controller.formation)
 
@@ -982,7 +1096,8 @@ class ControllerTests(unittest.TestCase):
                 retry = self.stable(observation(state='LOSS',
                                                 stage=(28, 2) if known_loss else None))
                 self.commit(retry)
-                self.assertTrue(self.stable(observation(count=15, stage=(28, 2))).pause)
+                self.assertIsNone(self.stable(observation(count=15, stage=(28, 2))))
+                self.assertTrue(self.controller.waiting_for_recovery)
                 # Clears27-79,27-80,28-1;28-2 itself failed.
                 self.assertEqual(self.controller.completed, 3)
                 self.assertIsNone(self.stable(observation(state='BATTLE', stage=(28, 2))))
@@ -998,7 +1113,8 @@ class ControllerTests(unittest.TestCase):
                 retry = self.stable(observation(state='LOSS',
                                                 stage=(28, 2) if known_loss else None))
                 self.commit(retry)
-                self.assertTrue(self.stable(observation(count=15, stage=(28, 2))).pause)
+                self.assertIsNone(self.stable(observation(count=15, stage=(28, 2))))
+                self.assertTrue(self.controller.waiting_for_recovery)
                 # WIN already counted27-80; only28-1 is newly proven clear.
                 self.assertEqual(self.controller.completed, 2)
                 self.assertIsNone(self.stable(observation(state='BATTLE', stage=(28, 2))))
@@ -1023,7 +1139,8 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(self.controller.session_start_stage, (27, 1))
         self.controller.reset()
         action = self.stable(observation(stage=(76, 5), count=15))
-        self.assertTrue(action.pause)
+        self.assertIsNone(action)
+        self.assertTrue(self.controller.waiting_for_recovery)
         self.assertEqual(self.controller.session_start_stage, (76, 5))
         self.controller.reset()
         self.controller.battle_stage = (26, 53)

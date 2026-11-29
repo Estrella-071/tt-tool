@@ -77,6 +77,7 @@ class FormationsController:
         self._manual_progress_stage = None
         self._manual_previous_win = False
         self.battle_stage = None
+        self.battle_returned_to_map = False
         self.result_seen = False
         self.deferred_loss = False
         self.battle_seen = False
@@ -89,6 +90,8 @@ class FormationsController:
         self.reason = "等待確認畫面"
         self.unknown_at = None
         self.stage_missing_at = None
+        self.waiting_for_recovery = False
+        self.input_recovery_at = None
 
     def invalidate(self):
         """After pause or lost focus, reconstruct from the visible board."""
@@ -104,10 +107,19 @@ class FormationsController:
         self.stable_frames = 0
         self.unknown_at = None
         self.stage_missing_at = None
+        self.waiting_for_recovery = False
+        self.input_recovery_at = None
 
     def reconfigure(self, settings):
         self.settings = settings
         self.invalidate()
+
+    def _hold(self, reason):
+        """Keep observing without inputs; only explicit limits disarm a session."""
+        self.verification_current = False
+        self.waiting_for_recovery = True
+        self.reason = reason
+        return None
 
     def _pause(self, reason):
         self.verification_current = False
@@ -116,7 +128,7 @@ class FormationsController:
     def _tap(self, obs, target, reason):
         point = obs.targets.get(target)
         if point is None:
-            return self._pause("操作按鈕尚未確認，已暫停")
+            return self._hold("操作按鈕尚未確認，持續等待")
         return FormationAction(target, point=point, reason=reason)
 
     def _limits(self, now):
@@ -218,6 +230,16 @@ class FormationsController:
             return limit
         if not self.observe_stage(obs, now) or now < self.next_action_at:
             return None
+        self.waiting_for_recovery = False
+        if self.input_recovery_at is not None:
+            if obs.state in ("UNKNOWN", "TRANSITION") or now - self.input_recovery_at < 1.:
+                return self._hold("操作結果未確認，重新確認畫面")
+            if obs.state == "PREP" and (obs.unit_count is None or obs.targets.get("clear") is None):
+                return self._hold("操作結果未確認，重新確認畫面")
+            # invalidate() discarded the uncertain touch. A fresh confirmed
+            # preparation now follows the normal empty-board rebuild, never
+            # a replay of the drag that may already have reached the phone.
+            self.input_recovery_at = None
         if self.manual_intervention or self.failure_recovery:
             action = self._observe_failure_recovery(obs, now)
             if (action is not None or obs.state != 'PREP'
@@ -227,7 +249,7 @@ class FormationsController:
             if self.unknown_at is None:
                 self.unknown_at = now
             if now - self.unknown_at > 30:
-                return self._pause("畫面持續無法確認，已暫停")
+                return self._hold("畫面持續無法確認，持續等待")
             self.reason = "等待確認畫面"
             return None
         self.unknown_at = None
@@ -239,6 +261,7 @@ class FormationsController:
                 if (self.battle_stage is not None and obs.stage != self.battle_stage
                         and not self.result_seen):
                     self._record_progress(self.battle_stage, obs.stage)
+                self.battle_returned_to_map = False
                 self.battle_stage = obs.stage
                 self.result_seen = False
             self.battle_seen = True
@@ -283,8 +306,13 @@ class FormationsController:
                 return self._wait_navigation(now)
             return self._tap(obs, "close", "關閉推關解鎖獎勵")
         if obs.state in ("HOME", "MAP"):
+            self.result_pending_at = None
+            if obs.state == "MAP" and self.battle_stage is not None:
+                self.battle_returned_to_map = True
             if self.pending is not None:
-                if self.pending.name == "close":
+                if now - self.pending_at >= 8 or self.pending.name == "start":
+                    self.pending = None
+                elif self.pending.name == "close":
                     self.pending = None
                 elif self.pending.name in ("home_battle", "continue") and obs.state == "MAP":
                     self.pending = None
@@ -300,7 +328,7 @@ class FormationsController:
             if self.stage_missing_at is None:
                 self.stage_missing_at = now
             if now - self.stage_missing_at >= 8:
-                return self._pause("無法確認目前關卡，已暫停")
+                return self._hold("無法確認目前關卡，持續等待")
             self.reason = "等待確認畫面"
             return None
         self.stage_missing_at = None
@@ -309,7 +337,7 @@ class FormationsController:
                 return self._wait_navigation(now)
             if obs.stage != self.battle_stage and not self.result_seen:
                 self._record_progress(self.battle_stage, obs.stage)
-            elif self.battle_seen and not self.result_seen:
+            elif self.battle_seen and not self.result_seen and not self.battle_returned_to_map:
                 # A battle interruption or transition may briefly expose
                 # preparation. Hold input until battle or result is confirmed.
                 if self.result_pending_at is None:
@@ -317,9 +345,10 @@ class FormationsController:
                 if now-self.result_pending_at < 8.:
                     self.reason = "等待戰鬥結果"
                     return None
-                return self._pause("戰鬥結果尚未確認，已暫停")
+                return self._hold("戰鬥結果尚未確認，持續等待")
             self.result_pending_at = None
             self.battle_stage = None
+            self.battle_returned_to_map = False
             self.result_seen = self.battle_seen = False
             self.pending = None
             self.clear_required = True
@@ -330,7 +359,7 @@ class FormationsController:
         if self.stage != obs.stage or self.formation is None:
             self.formation = self.guide.get(*obs.stage)
             if self.formation is None:
-                return self._pause(f"攻略未收錄 {obs.stage[0]}-{obs.stage[1]}，已暫停")
+                return self._hold(f"攻略未收錄 {obs.stage[0]}-{obs.stage[1]}，持續等待")
             self.stage = obs.stage
             self.placed.clear()
             self._placed_forms.clear()
@@ -357,7 +386,7 @@ class FormationsController:
             self.filter = None
         if obs.unit_count != len(self.placed):
             self.verification_current = False
-            return self._pause("上陣數量與操作記錄不符，已暫停")
+            return self._hold("上陣數量與操作記錄不符，持續等待")
         remaining = [cell for cell in self.formation.cells if cell[2] not in self.placed]
         outside_buffer = [cell for cell in remaining if cell[:2] != self.BUFFER_CELL]
         if outside_buffer and not self.direct_drag:
@@ -367,14 +396,14 @@ class FormationsController:
             if getattr(obs, "auto_locked", False):
                 return self._tap(obs, "start", "陣型已確認，開始戰鬥")
             if obs.auto_battle is None:
-                return self._pause("無法確認遊戲自動戰鬥設定，已暫停")
+                return self._hold("無法確認遊戲自動戰鬥設定，持續等待")
             if not obs.auto_battle:
                 return self._tap(obs, "auto_toggle", "開啟遊戲內自動戰鬥")
             return self._tap(obs, "start", "陣型已確認，開始戰鬥")
         if self.filter is None or not any(self.elements.get(cell[2]) == self.filter for cell in remaining):
             element = self.elements.get(remaining[0][2])
             if element not in ("water", "fire", "grass", "rock", "lightning"):
-                return self._pause("攻略的塔塔屬性尚未確認，已暫停")
+                return self._hold("攻略的塔塔屬性尚未確認，持續等待")
             return self._tap(obs, element, "篩選攻略所需塔塔")
         if self.reset_swipes:
             required_families = {family for _, _, family in remaining
@@ -416,7 +445,7 @@ class FormationsController:
                                        reason="將角色欄捲回開頭")
         if self.search_swipes >= 5 or self.search_returning_left:
             missing = ", ".join(cell[2] for cell in remaining if self.elements.get(cell[2]) == self.filter)
-            return self._pause("找不到攻略所需塔塔：" + missing)
+            return self._hold("找不到攻略所需塔塔：" + missing)
         return FormationAction("search_scroll", (.86, .74), (.24, .74), reason="尋找攻略所需塔塔")
 
     def _count_manual_failure(self, stage):
@@ -444,7 +473,7 @@ class FormationsController:
             if self.stage_missing_at is None:
                 self.stage_missing_at = now
             if now-self.stage_missing_at >= 8.:
-                return self._pause('無法確認目前關卡，已暫停')
+                return self._hold('無法確認目前關卡，持續等待')
             return None
         if obs.state == 'BATTLE' and confirmed:
             self._record_manual_progress(current)
@@ -512,7 +541,7 @@ class FormationsController:
 
     def _wait_navigation(self, now):
         if now - self.pending_at > 8:
-            return self._pause("操作後畫面未切換，已暫停")
+            return self._hold("操作後畫面未切換，持續等待")
         self.reason = "等待操作結果"
         return None
 
@@ -532,11 +561,11 @@ class FormationsController:
         if (not self.direct_drag or self.stage is None
                 or obs.state != 'PREP' or obs.stage != self.stage
                 or self.confirmed_stage != self.stage or obs.targets.get('clear') is None):
-            return self._pause("操作結果無法確認，已暫停")
+            return self._hold("操作結果無法確認，持續等待")
         stage = tuple(self.stage)
         attempts = self.rebuild_attempts.get(stage, 0)
         if attempts >= 2:
-            return self._pause('佈陣驗證連續失敗，已暫停')
+            return self._hold('佈陣驗證連續失敗，持續等待')
         self.rebuild_attempts[stage] = attempts + 1
         self.pending = None
         self.placed.clear()
@@ -590,7 +619,7 @@ class FormationsController:
                 if now - self.pending_at > 5:
                     return self._rebuild_unconfirmed_placement(obs)
             elif action.name == "relocate" or obs.unit_count != len(self.placed):
-                return self._pause("拖曳後的上陣數量不符，已暫停")
+                return self._hold("拖曳後的上陣數量不符，持續等待")
             elif now - self.pending_at > 3:
                 retries = self.placement_retries.get(action.family, 0)
                 if retries < 2:
@@ -613,7 +642,7 @@ class FormationsController:
         elif action.name in ('reset_scroll', 'search_scroll'):
             if not self._roster_settled(obs, now):
                 if now - self.pending_at > 5:
-                    return self._pause("操作結果無法確認，已暫停")
+                    return self._hold("操作結果無法確認，持續等待")
                 return None
             self.pending = None
             return None
@@ -625,11 +654,11 @@ class FormationsController:
                 if now - self.pending_at >= 1.5 and self.filter_retries < 2:
                     return self._tap(obs, action.name, '篩選攻略所需塔塔')
                 if now - self.pending_at > 5:
-                    return self._pause("操作結果無法確認，已暫停")
+                    return self._hold("操作結果無法確認，持續等待")
                 return None
             if not self._roster_settled(obs, now):
                 if now - self.pending_at > 5:
-                    return self._pause("操作結果無法確認，已暫停")
+                    return self._hold("操作結果無法確認，持續等待")
                 return None
             self.pending = None
             return None
@@ -639,7 +668,7 @@ class FormationsController:
         elif action.name == "start":
             return self._wait_navigation(now)
         if now - self.pending_at > 5:
-            return self._pause("操作結果無法確認，已暫停")
+            return self._hold("操作結果無法確認，持續等待")
         return None
 
     def commit(self, action, now):

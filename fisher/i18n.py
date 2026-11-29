@@ -134,6 +134,18 @@ _TEXT = {
     '等待手動調整': ('Waiting for manual adjustment', '手動調整を待機中', '수동 조정 대기 중'),
     '落點未確認，重新依攻略佈陣': ('Placement unconfirmed; rebuilding the guide formation', '配置を確認できないため、攻略の隊列を組み直します', '배치를 확인할 수 없어 공략에 따라 다시 배치합니다'),
     'ADB 連線中斷，正在等待恢復': ('ADB disconnected; waiting to reconnect', 'ADB 接続が切断されたため、再接続を待機しています', 'ADB 연결이 끊어져 복구를 기다립니다'),
+    '操作按鈕尚未確認，持續等待': ('Control unconfirmed; still waiting', '操作ボタンを確認するまで待機中', '조작 버튼 확인 대기 중'),
+    '畫面持續無法確認，持續等待': ('Screen unconfirmed; still observing', '画面を引き続き確認中', '화면을 계속 확인하는 중'),
+    '無法確認目前關卡，持續等待': ('Current stage unconfirmed; still waiting', '現在のステージを確認するまで待機中', '현재 스테이지 확인 대기 중'),
+    '戰鬥結果尚未確認，持續等待': ('Battle result unconfirmed; still waiting', '戦闘結果を確認するまで待機中', '전투 결과 확인 대기 중'),
+    '上陣數量與操作記錄不符，持續等待': ('Deployed count differs from recorded input; still waiting', '配置数と操作記録の一致を確認するまで待機中', '배치 수와 조작 기록의 일치 여부 확인 대기 중'),
+    '無法確認遊戲自動戰鬥設定，持續等待': ('In-game auto-battle setting unconfirmed; still waiting', 'ゲーム内の自動戦闘設定を確認するまで待機中', '게임 내 자동 전투 설정 확인 대기 중'),
+    '攻略的塔塔屬性尚未確認，持續等待': ('Required Tatari element unconfirmed; still waiting', '攻略に必要なタタの属性を確認するまで待機中', '공략에 필요한 타타 속성 확인 대기 중'),
+    '操作後畫面未切換，持續等待': ('Screen did not change after input; still waiting', '操作後の画面切り替えを待機中', '조작 후 화면 전환 대기 중'),
+    '操作結果無法確認，持續等待': ('Input result unconfirmed; still waiting', '操作結果を確認するまで待機中', '조작 결과 확인 대기 중'),
+    '佈陣驗證連續失敗，持續等待': ('Formation verification repeatedly failed; still observing', '配置の確認に続けて失敗したため引き続き確認中', '배치 확인이 반복해서 실패하여 계속 확인하는 중'),
+    '拖曳後的上陣數量不符，持續等待': ('Deployed count after dragging differs; still waiting', 'ドラッグ後の配置数を確認するまで待機中', '드래그 후 배치 수 확인 대기 중'),
+    '操作結果未確認，重新確認畫面': ('Input result unconfirmed; checking the screen again', '操作結果を確認できないため画面を再確認中', '조작 결과를 확인할 수 없어 화면을 다시 확인하는 중'),
     '佈陣驗證連續失敗，已暫停': ('Formation verification repeatedly failed; paused', '配置の確認が続けて失敗したため、一時停止しました', '배치 확인이 반복해서 실패하여 일시 정지했습니다'),
     '等待手動調整。調整後在遊戲開始戰鬥，工具會自動接續。': ('Waiting for manual adjustment. Start battle in the game after adjusting; tt tool will continue automatically.', '手動調整を待機中です。調整後、ゲーム内で戦闘を開始すると自動で続行します。', '수동 조정을 기다립니다. 조정 후 게임에서 전투를 시작하면 도구가 자동으로 이어서 진행합니다.'),
     '套用本關攻略仍失敗時，等待手動調整；在遊戲開始戰鬥後自動接續。': ('Waits for manual changes if this stage\'s guide attempt fails; continues when you start battle in the game.', 'このステージの攻略配置でも敗北した場合は手動調整を待機し、ゲーム内で戦闘を開始すると自動で続行します。', '현재 스테이지 공략으로도 패배하면 수동 조정을 기다리며, 게임에서 전투를 시작하면 자동으로 이어서 진행합니다.'),
@@ -173,10 +185,10 @@ _TEXT = {
         'Smooth drags with slow, small path changes and slightly varied press and release positions. Turn off for a repeatable path.',
         'なめらかにドラッグし、軌跡をゆっくり微調整します。押す位置と離す位置も少し変えます。オフにすると固定の軌跡を使います。',
         '부드럽게 드래그하면서 경로를 천천히 조금씩 바꾸고, 누르고 놓는 위치도 약간 바꿉니다. 끄면 고정 경로를 사용합니다.'),
-    '四種型態視為同一塔塔；缺少攻略或無法確認佈陣時暫停。': (
-        'All four forms count as the same Tatari. Pauses when a guide is missing or the formation cannot be confirmed.',
-        '4 つの形態は同じタタとして扱います。攻略がない場合や配置を確認できない場合は一時停止します。',
-        '네 가지 형태를 같은 타타로 인식합니다. 공략이 없거나 배치를 확인할 수 없으면 일시정지합니다.'),
+    '四種型態視為同一塔塔；缺少攻略或無法確認佈陣時持續等待。': (
+        'All four forms count as the same Tatari. Keeps waiting when a guide is missing or the formation cannot be confirmed.',
+        '4 つの形態は同じタタとして扱います。攻略がない場合や配置を確認できない場合は待機を続けます。',
+        '네 가지 형태를 같은 타타로 인식합니다. 공략이 없거나 배치를 확인할 수 없으면 계속 대기합니다.'),
     '持續推關': ('Continue through stages', '連続でステージを進める', '스테이지 연속 진행'),
     '佈陣後挑戰次數上限': ('Attempts after arranging', '配置後の挑戦回数上限', '배치 후 도전 횟수 한도'),
     '同一攻略失敗後重試次數': ('Retries with the same guide formation', '同じ攻略配置で敗北した後の再試行回数', '같은 공략 배치로 패배한 후 재시도 횟수'),
@@ -582,9 +594,13 @@ def translate(text, language='zh_TW'):
     if text in _TEXT:
         return _TEXT[text][index]
 
-    missing_formation = re.fullmatch(r'攻略未收錄 (\d+)-(\d+)，已暫停', text)
+    missing_formation = re.fullmatch(r'攻略未收錄 (\d+)-(\d+)，(已暫停|持續等待)', text)
     if missing_formation:
-        chapter, stage = missing_formation.groups()
+        chapter, stage, state = missing_formation.groups()
+        if state == "持續等待":
+            return (f"No guide for {chapter}-{stage}; still waiting",
+                    f"{chapter}-{stage} の攻略がないため待機中",
+                    f"{chapter}-{stage} 공략이 없어 대기 중")[index]
         return (f'No guide for {chapter}-{stage}; paused',
                 f'{chapter}-{stage} の攻略がないため一時停止',
                 f'{chapter}-{stage} 공략이 없어 일시정지')[index]

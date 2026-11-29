@@ -27,6 +27,18 @@ class LocalizationTests(unittest.TestCase):
             '上次驗證：{stage}，不代表目前站位', '最近確認位置：第 {row} 排，第 {column} 列',
             '未提供', '等待手動調整',
             '落點未確認，重新依攻略佈陣', '佈陣驗證連續失敗，已暫停',
+            '操作按鈕尚未確認，持續等待',
+            '畫面持續無法確認，持續等待',
+            '無法確認目前關卡，持續等待',
+            '戰鬥結果尚未確認，持續等待',
+            '上陣數量與操作記錄不符，持續等待',
+            '無法確認遊戲自動戰鬥設定，持續等待',
+            '攻略的塔塔屬性尚未確認，持續等待',
+            '操作後畫面未切換，持續等待',
+            '操作結果無法確認，持續等待',
+            '佈陣驗證連續失敗，持續等待',
+            '拖曳後的上陣數量不符，持續等待',
+            '操作結果未確認，重新確認畫面',
             'ADB 連線中斷，正在等待恢復',
             '套用本關攻略仍失敗時，等待手動調整；在遊戲開始戰鬥後自動接續。',
             '挑戰失敗，先套用本關攻略', '挑戰失敗，返回佈陣套用本關攻略',
@@ -38,7 +50,7 @@ class LocalizationTests(unittest.TestCase):
             '觀察辨識，不操作手機', '持續推關', '佈陣後挑戰次數上限',
             '仿手動拖曳', '平滑拖曳，讓軌跡緩慢微幅變化，並稍微變化按下與放開位置；關閉後使用固定路徑。',
             '暫停或結束只會停止工具操作；已開啟的遊戲內自動戰鬥仍會繼續。',
-            '四種型態視為同一塔塔；缺少攻略或無法確認佈陣時暫停。',
+            '四種型態視為同一塔塔；缺少攻略或無法確認佈陣時持續等待。',
             '釣魚設定', '遺跡探險設定', '畫面與操作位置',
             '拖曳角落調整遊戲範圍，拖曳圓點調整觸控位置', '尚無手機畫面',
             '釣魚按鈕', '入口', '前進', '寶藏', '結算', '戰鬥', '撤離', '戰鬥結果', '開啟寶箱',
@@ -94,6 +106,10 @@ class LocalizationTests(unittest.TestCase):
             missing = translate('攻略未收錄 26-45，已暫停', language)
             self.assertIn('26-45', missing)
             self.assertNotIn('攻略未收錄', missing)
+            waiting = translate('攻略未收錄 26-45，持續等待', language)
+            self.assertIn('26-45', waiting)
+            self.assertNotIn('攻略未收錄', waiting)
+            self.assertNotEqual(waiting, missing)
             roster = translate('找不到攻略所需塔塔：tideon', language)
             self.assertIn('tideon', roster)
             self.assertNotIn('找不到', roster)
