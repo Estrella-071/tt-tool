@@ -28,7 +28,8 @@ PUBLIC_FILES = (
     "README.en.md", "README.zh-TW.md", "README.ja.md", "README.ko.md", "docs/EMULATOR.md",
     "fisher/adb_help.py", "docs/USB-DEBUGGING.md", "fisher/maintenance.py", "tests/test_maintenance.py",
     "fisher/updater.py", "tests/test_updater.py", "packaging/update-handoff.cs", "packaging/smoke-updater.ps1",
-    "docs/INSTALLER.md", "docs/THIRD-PARTY.md", "build_tt_tool.py",
+    "docs/INSTALLER.md", "docs/THIRD-PARTY.md", "docs/FORMATIONS.md", "docs/FORMATIONS.zh-TW.md",
+    "docs/FORMATIONS.ja.md", "docs/FORMATIONS.ko.md", "build_tt_tool.py",
     "packaging/tt-tool.iss", "packaging/tt-tool-messages.iss", "packaging/tt-tool.ico",
     "packaging/tt-tool-ui.iss", "packaging/tt_tool_launcher.py",
     "packaging/tt-tool-runtime.lock.json", "packaging/smoke-installer.ps1",
@@ -63,7 +64,7 @@ PUBLIC_FILES = (
 ) + tuple(
     f"docs/images/tt-tool/{locale}-{view}.png"
     for locale in ("zh_TW", "en", "ja", "ko")
-    for view in ("main", "settings")
+    for view in ("main", "settings", "formations", "formations-settings")
 ) + tuple(f"assets/templates/{name}.png" for name in TEMPLATE_DEFINITIONS) + tuple(f"tests/assets/ruins/{name}.png" for name in ("lobby", "lobby_multiplier_stream", "advance", "reward", "boss90", "boss45", "boss80", "boss80_stream", "boss80_bonus_stream", "boss90_bonus_stream", "boss70_bonus_stream", "boss55_bonus_stream", "boss55_bonus8_stream", "boss30_bonus_stream", "boss25_bonus8_stream", "boss25_bonus5_stuck", "boss20_stream", "boss20_bonus8_stream", "boss50_red", "milestone", "claim", "victory", "battle_win", "battle_loss", "chest_batch", "chest_confirm", "chest_split")) + tuple(
     source.relative_to(ROOT).as_posix()
     for pattern in ('guide.json', 'README.md', 'units/**/*.png', 'ui/**/*.png')

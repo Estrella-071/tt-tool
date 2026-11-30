@@ -2,7 +2,7 @@
 
 [English](INSTALLER.md) · [繁體中文](INSTALLER.zh-TW.md) · [日本語](INSTALLER.ja.md) · [한국어](INSTALLER.ko.md)
 
-[下載 tt-tool-1.0.6-windows-x64-setup.exe](https://github.com/Estrella-071/tt-tool/releases/download/v1.0.6/tt-tool-1.0.6-windows-x64-setup.exe)，適用於 x64 的 Windows 10 22H2 或 Windows 11。安裝程式包含 Python、Qt 與本機影像辨識套件。連接手機另需 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) 與 [FFmpeg](https://ffmpeg.org/download.html#build-windows)。
+[下載 tt-tool-1.1.0-windows-x64-setup.exe](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.0/tt-tool-1.1.0-windows-x64-setup.exe)，適用於 x64 的 Windows 10 22H2 或 Windows 11。安裝程式包含 Python、Qt 與本機影像辨識套件。連接手機另需 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) 與 [FFmpeg](https://ffmpeg.org/download.html#build-windows)。
 
 ## 安裝與開啟
 
@@ -17,7 +17,7 @@ tt tool 會從使用者的 `Path` 尋找 `adb.exe` 與 `ffmpeg.exe`。從裝置�
 
 ## 更新
 
-若工具顯示舊版本號 v1.1.0、v1.2.0 或 v1.3.0，請關閉工具，在原安裝資料夾執行 v1.0.6 安裝程式一次。設定會保留，此後可使用新版本系列的程式內更新。歷史版本 v1.0.2 至 v1.0.4 保留原安裝程式與校驗值。
+若使用重新編號前的早期版本，顯示舊版號 v1.1.0、v1.2.0 或 v1.3.0，且沒有主線推關頁簽，請先關閉工具，再執行目前的 1.1.0 安裝程式一次。設定會保留；目前這次 1.1.0 已含主線推關，不需要這項移轉。
 
 已安裝 v1.0.5 或更新版可選 **工具維護 → 檢查更新**。工具在你要求時查詢 GitHub 最新穩定版本。若可取得已驗證安裝檔，選擇 **下載並安裝** 可開始下載，下載可取消。工具比較 SHA-256 後會詢問是否停止目前活動、關閉視窗並在原位置安裝。安裝時顯示進度，完成後重新開啟工具。
 
@@ -33,10 +33,10 @@ tt tool 會從使用者的 `Path` 尋找 `adb.exe` 與 `ffmpeg.exe`。從裝置�
 
 ## 驗證下載
 
-安裝資訊的發行者為 **71**。安裝程式沒有 Authenticode 簽章，Windows 可能顯示 **未知的發行者**。手動下載時，可與[同一 GitHub 版本的校驗檔](https://github.com/Estrella-071/tt-tool/releases/download/v1.0.6/SHA256SUMS.txt)比較 SHA-256。
+安裝資訊的發行者為 **71**。安裝程式沒有 Authenticode 簽章，Windows 可能顯示 **未知的發行者**。手動下載時，可與[同一 GitHub 版本的校驗檔](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.0/SHA256SUMS.txt)比較 SHA-256。
 
 ```powershell
-Get-FileHash .\tt-tool-1.0.6-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\tt-tool-1.1.0-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 ## 建置與驗證安裝程式

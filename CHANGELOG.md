@@ -4,6 +4,15 @@ English · [繁體中文](CHANGELOG.zh-TW.md) · [日本語](CHANGELOG.ja.md) ·
 
 User-facing changes to the Windows releases. The v1.0.2, v1.0.3, and v1.0.4 releases were previously called v1.1.0, v1.2.0, and v1.3.0. Archived installers still display their original numbers.
 
+## [v1.1.0](https://github.com/Estrella-071/tt-tool/releases/tag/v1.1.0)
+
+- Add guide-based main stage progression, boss entry, recall and verified 5×5 placement; normalize all four forms and glitter appearances.
+- Keep native auto battle running and apply a different guide after defeat. An already attempted equivalent formation waits for manual adjustment without ending the task; starting battle manually resumes it.
+- Add the guide board popup, form comparison colors, current-chapter source link, guide-gap forecast and four session counters.
+- Speed up roster recognition and dragging, share scroll position across element tabs, and verify tab transitions and final placements.
+- Keep recoverable recognition waits active and reconnect after temporary USB/stream loss without clearing progress.
+- Update the English, Traditional Chinese, Japanese and Korean instructions and screenshots.
+
 ## [v1.0.6](https://github.com/Estrella-071/tt-tool/releases/tag/v1.0.6)
 
 Improve fishing prediction timing and align the title bar. Documentation is available in four languages.

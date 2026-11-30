@@ -4,6 +4,16 @@ English · [繁體中文](ADB.zh-TW.md) · [日本語](ADB.ja.md) · [한국어]
 
 Connect an Android phone over USB from a Windows computer. Phone-side installation and root access are not required.
 
+## Main stage automation
+
+Version 1.1.0 includes **Main stages** in the Windows installer. Open the game’s main stage map or formation screen, select **Main stages**, then choose **Start stages**. From source, run `python qt_fishing.py --formations`.
+
+[Main-stage instructions and recovery behavior](FORMATIONS.md)
+
+After a defeat, tt tool tries the current guide only if its critters or grid positions differ from the last verified guide attempt. If the same board has already been tried—even at a different stage—it returns to formation and **waits for manual adjustment without ending the session**. Adjust the team and start battle in the game to continue automatically. A form difference alone does not trigger substitutions or establish why the battle failed.
+
+Temporary recognition uncertainty keeps the session active and waits for confirmed screens. A missed map entry is retried using the currently recognized button. A temporary USB or video-stream interruption reconnects automatically and preserves session counters. Space pauses/resumes tt tool; Esc ends its session. The game’s own auto battle may continue after the tool stops sending input.
+
 ## Getting started
 
 1. Install the Windows x64 release and prepare Android SDK Platform-Tools and FFmpeg as described in the [installer guide](INSTALLER.md).

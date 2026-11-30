@@ -2,7 +2,7 @@
 
 [English](INSTALLER.md) · [繁體中文](INSTALLER.zh-TW.md) · [日本語](INSTALLER.ja.md) · [한국어](INSTALLER.ko.md)
 
-[tt-tool-1.0.6-windows-x64-setup.exe をダウンロード](https://github.com/Estrella-071/tt-tool/releases/download/v1.0.6/tt-tool-1.0.6-windows-x64-setup.exe)します。対応環境は Windows 10 22H2 または Windows 11 の x64 です。インストーラーには Python、Qt、ローカル画像認識の依存パッケージが含まれます。スマートフォン接続には [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) と [FFmpeg](https://ffmpeg.org/download.html#build-windows) も必要です。
+[tt-tool-1.1.0-windows-x64-setup.exe をダウンロード](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.0/tt-tool-1.1.0-windows-x64-setup.exe)します。対応環境は Windows 10 22H2 または Windows 11 の x64 です。インストーラーには Python、Qt、ローカル画像認識の依存パッケージが含まれます。スマートフォン接続には [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) と [FFmpeg](https://ffmpeg.org/download.html#build-windows) も必要です。
 
 ## インストールと起動
 
@@ -17,7 +17,7 @@ tt tool はユーザーの `Path` から `adb.exe` と `ffmpeg.exe` を探しま
 
 ## 更新
 
-旧番号 v1.1.0、v1.2.0、v1.3.0 が表示される場合は、tt tool を閉じ、既存のインストール先で v1.0.6 インストーラーを一度実行してください。設定は保持され、それ以降は新しいバージョン系列のアプリ内更新を利用できます。過去の v1.0.2～v1.0.4 には元のインストーラーとチェックサムが残ります。
+番号変更前の初期版で、旧番号 v1.1.0、v1.2.0、v1.3.0 が表示され、メインステージのタブがない場合は、ツールを閉じて現在の 1.1.0 インストーラーを一度実行してください。設定は保持されます。今回の 1.1.0 にはメインステージがあり、この移行は不要です。
 
 インストール済みの v1.0.5 以降は **メンテナンス → 更新を確認** を選びます。操作時に GitHub の最新安定版を確認します。検証可能なインストーラーがあれば **ダウンロードしてインストール** で開始でき、途中でキャンセルできます。SHA-256 を比較した後、現在の操作を終了して閉じ、元の場所にインストールするか確認します。進行状況を表示し、完了後に tt tool を再起動します。
 
@@ -33,10 +33,10 @@ tt tool はユーザーの `Path` から `adb.exe` と `ffmpeg.exe` を探しま
 
 ## ダウンロードの検証
 
-インストール情報の発行元は **71** です。インストーラーには Authenticode 署名がないため、Windows では **不明な発行元** と表示される場合があります。手動ダウンロード時は SHA-256 を[同じ GitHub リリースのチェックサム](https://github.com/Estrella-071/tt-tool/releases/download/v1.0.6/SHA256SUMS.txt)と比較できます。
+インストール情報の発行元は **71** です。インストーラーには Authenticode 署名がないため、Windows では **不明な発行元** と表示される場合があります。手動ダウンロード時は SHA-256 を[同じ GitHub リリースのチェックサム](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.0/SHA256SUMS.txt)と比較できます。
 
 ```powershell
-Get-FileHash .\tt-tool-1.0.6-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\tt-tool-1.1.0-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 ## インストーラーのビルドと検証

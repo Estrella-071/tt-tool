@@ -2,7 +2,7 @@
 
 [English](INSTALLER.md) · [繁體中文](INSTALLER.zh-TW.md) · [日本語](INSTALLER.ja.md) · [한국어](INSTALLER.ko.md)
 
-[tt-tool-1.0.6-windows-x64-setup.exe 다운로드](https://github.com/Estrella-071/tt-tool/releases/download/v1.0.6/tt-tool-1.0.6-windows-x64-setup.exe). Windows 10 22H2 또는 Windows 11 x64에서 사용할 수 있습니다. 설치 프로그램에는 Python, Qt와 로컬 이미지 인식 패키지가 포함됩니다. 휴대전화 연결에는 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)와 [FFmpeg](https://ffmpeg.org/download.html#build-windows)가 필요합니다.
+[tt-tool-1.1.0-windows-x64-setup.exe 다운로드](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.0/tt-tool-1.1.0-windows-x64-setup.exe). Windows 10 22H2 또는 Windows 11 x64에서 사용할 수 있습니다. 설치 프로그램에는 Python, Qt와 로컬 이미지 인식 패키지가 포함됩니다. 휴대전화 연결에는 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)와 [FFmpeg](https://ffmpeg.org/download.html#build-windows)가 필요합니다.
 
 ## 설치와 실행
 
@@ -17,7 +17,7 @@ tt tool은 사용자 `Path`에서 `adb.exe`와 `ffmpeg.exe`를 찾습니다. 기
 
 ## 업데이트
 
-앱에 이전 버전 번호 v1.1.0, v1.2.0 또는 v1.3.0이 표시되면 앱을 닫고 기존 설치 폴더에 v1.0.6 설치 프로그램을 한 번 실행하세요. 설정은 유지되며 이후 새 버전의 앱 내 업데이트를 사용할 수 있습니다. 이전 릴리스 v1.0.2~v1.0.4에는 원래 설치 파일과 체크섬이 포함됩니다.
+번호 변경 전 초기 버전에서 구 번호 v1.1.0, v1.2.0 또는 v1.3.0이 표시되고 메인 스테이지 탭이 없다면 도구를 닫고 현재 1.1.0 설치 프로그램을 한 번 실행하세요. 설정은 보존됩니다. 이번 1.1.0에는 메인 스테이지가 포함되어 이 이전 작업이 필요하지 않습니다.
 
 설치된 v1.0.5 이상에서는 **관리 → 업데이트 확인**을 선택합니다. 요청 시 GitHub의 최신 안정 버전을 확인합니다. 검증 가능한 설치 파일이 있으면 **다운로드 및 설치**를 선택해 다운로드할 수 있으며 도중에 취소할 수 있습니다. SHA-256을 비교한 뒤 현재 활동을 중지하고 창을 닫아 기존 위치에 설치할지 확인합니다. 설치 진행 상황이 표시되며 완료 후 tt tool이 다시 열립니다.
 
@@ -33,10 +33,10 @@ tt tool은 사용자 `Path`에서 `adb.exe`와 `ffmpeg.exe`를 찾습니다. 기
 
 ## 다운로드 검증
 
-설치 정보의 게시자는 **71**입니다. 설치 프로그램에 Authenticode 서명이 없으므로 Windows에서 **알 수 없는 게시자**로 표시될 수 있습니다. 직접 다운로드한 파일의 SHA-256을 [같은 GitHub 릴리스의 체크섬](https://github.com/Estrella-071/tt-tool/releases/download/v1.0.6/SHA256SUMS.txt)과 비교할 수 있습니다.
+설치 정보의 게시자는 **71**입니다. 설치 프로그램에 Authenticode 서명이 없으므로 Windows에서 **알 수 없는 게시자**로 표시될 수 있습니다. 직접 다운로드한 파일의 SHA-256을 [같은 GitHub 릴리스의 체크섬](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.0/SHA256SUMS.txt)과 비교할 수 있습니다.
 
 ```powershell
-Get-FileHash .\tt-tool-1.0.6-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\tt-tool-1.1.0-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 ## 설치 프로그램 빌드 및 검증

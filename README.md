@@ -4,16 +4,16 @@
 
 tt tool is a Windows companion for fishing, Ruins Adventure and main stages in Clash of Critters on Android. It previews the phone over USB and recognizes activity screens locally. Phone input begins after you select an activity and start a session.
 
-**[Download the Windows x64 installer](https://github.com/Estrella-071/tt-tool/releases/download/v1.0.6/tt-tool-1.0.6-windows-x64-setup.exe)** · [v1.0.6 release notes and checksums](https://github.com/Estrella-071/tt-tool/releases/tag/v1.0.6)
+**[Download the Windows x64 installer](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.0/tt-tool-1.1.0-windows-x64-setup.exe)** · [v1.1.0 release notes and checksums](https://github.com/Estrella-071/tt-tool/releases/tag/v1.1.0)
 
-![tt tool main window in English, with the phone connection area, preview, activity selector and language button](docs/images/tt-tool/en-main.png)
+![Main stages in English, with chapter coverage, session counters and the i button](docs/images/tt-tool/en-main.png)
 
 ## Install and get started
 
 1. Run the installer on Windows 10 22H2 or Windows 11 (x64) and choose a language. The installer includes Python and Qt. On a first install, you can change the installation folder. The Start menu shortcut is selected by default, and the desktop shortcut is optional. Choose whether to open **tt tool** when setup finishes. On first launch, the app uses the language you selected during setup.
 2. Install [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) and [FFmpeg](https://ffmpeg.org/download.html#build-windows). Open **Connection tools** from the device menu to select either executable if it is missing, then choose **Check and retry**.
 3. Use **USB connection guide** in tt tool or the [manufacturer guide](docs/USB-DEBUGGING.md) to enable USB debugging, connect the phone with a USB data cable and approve the debugging prompt. tt tool connects automatically when exactly one authorized phone is present. If you have several, select one and choose **Connect**.
-4. Keep the phone in portrait orientation and bring the appropriate fishing or ruins screen to the foreground. Check that the preview shows the whole screen and choose **Start fishing** or **Start exploring**. With the tt tool window focused, Space starts, pauses or resumes the activity, and Esc ends the session. Use the button at the bottom right to change the interface language.
+4. Keep the phone in portrait orientation and open the fishing, ruins or main stage screen in the game. Check that the preview shows the whole screen, select the matching activity and choose its Start button. With the tt tool window focused, Space starts, pauses or resumes the activity, and Esc ends the session. Use the button at the bottom right to change the interface language.
 
 If you skip both shortcuts, open the **tt tool** shortcut inside the installation folder.
 
@@ -23,27 +23,35 @@ If you skip both shortcuts, open the **tt tool** shortcut inside the installatio
 - **Ruins adventure** recognizes progress screens, boss decisions, chests and results. By default, it retreats below a total win chance of **45%**, or **30%** for red treasure. The two thresholds can be adjusted separately. When the screen shows a base chance and teammate bonus, tt tool adds them. If it still cannot confirm a boss decision across several frames, it fights after a short wait.
 - **Automatic learning** adjusts positions using confirmed controls. To specify your own region and positions, switch to **Manual setup**, then drag the corners and action points on the preview. The two modes save their settings separately.
 
-![Ruins settings in English, with a sample crop and touch point on the left and sliders for standard and red treasure thresholds on the right](docs/images/tt-tool/en-settings.png)
+![Ruins settings in English with separate standard and red-treasure thresholds](docs/images/tt-tool/en-settings.png)
 
 *The settings screenshot uses a sample preview. Recognition depends on the phone, stream latency and game layout. See the [ADB mobile guide](docs/ADB.md) for details.*
 
-## Main stage automation (source checkout)
+## Main stage automation
 
-This source checkout adds **Main stages**; the linked v1.0.6 installer predates this feature. Run `python qt_fishing.py --formations`, or choose **Main stages** in the app. Open the game's main stage map or formation screen, then choose **Start stages**.
+Version 1.1.0 includes **Main stages** in the Windows installer. Open the game’s main stage map or formation screen, select **Main stages**, then choose **Start stages**. From source, run `python qt_fishing.py --formations`.
 
-The tool reads the stage number, looks up the bundled [Critter Formations guide](https://critterformations.com/), recalls the existing team, and drags the required critters from the roster onto the guide's 5×5 grid. All four forms map to the same critter family. After confirming the arrangement, it resumes the game's own auto battle. The game progresses automatically until a boss stop or defeat. At a boss stop, the tool reads the stage and arranges its guide formation; after a native auto-battle defeat, it first applies that stage's guide and retries. Manual adjustment is needed only if the guided attempt also fails. At every tenth stage, where the game locks auto battle, the tool starts the boss fight manually and resumes native auto progression when it becomes available again. A guide formation is a reference, and does not guarantee a clear at your team's levels.
+tt tool uses the bundled [Critter Formations guide](https://critterformations.com/) to recall the team and drag critters onto its 5×5 board. Four forms and glitter appearances count as the same critter family. Each placement is checked before battle starts. The game’s own auto battle continues until a boss or defeat; tt tool handles the next boss and changes formation when needed.
 
-The main-stage panel keeps the current chapter’s guide coverage and next missing stage visible. Hover over the forecast to see all missing ranges in that chapter. A missing guide needs no intervention if the game clears that stage automatically.
+After a defeat, tt tool tries the current guide only if its critters or grid positions differ from the last verified guide attempt. If the same board has already been tried—even at a different stage—it returns to formation and **waits for manual adjustment without ending the session**. Adjust the team and start battle in the game to continue automatically. A form difference alone does not trigger substitutions or establish why the battle failed.
 
-Select **i** beside the main-stage heading to open a square, rounded 5×5 board with the same sprites and layout as the guide. Cells use a muted red background when your recognized form is lower than the guide and muted green when it is higher. A lower form alone does not establish why a battle failed. Click an empty cell or outside the window to close it; opening or closing it leaves the session unchanged. **Guide source** opens the current chapter on the guide website. The four session counters show **Starting stage**, **Current stage**, **Cleared** and **Elapsed**, with chapter and stage together, such as `27-11`.
+Select **i** to open the rounded, square guide board. Muted red cells show a lower recognized form and muted green cells a higher one. Click an empty cell or outside the board to close it. **Formation guide** opens the current chapter on the website. The panel forecasts missing guide stages and displays **Starting stage**, **Current stage**, **Cleared** and **Elapsed**.
 
-**Settings** provides observation without phone input and optional limits on arranged attempts and session time. **Human-like drag** is on by default; turn it off for a repeatable path during diagnostics. After a native auto-battle defeat, the tool tries that stage's guide once. If that guided attempt also fails, it returns to formation and waits for your manual changes while keeping the session active. Adjust the team and start battle in the game; tt tool resumes monitoring and progression with your manual formation once that battle is confirmed. Later boss stops still use the guide formation. Space pauses/resumes the tool; Esc ends its session. Pausing or ending tt tool stops its inputs; any active in-game auto battle continues. The bundled guide works offline; its source revision and attribution are recorded in [the data notes](assets/formations/README.md).
+**Settings** offers observation without phone input, human-like dragging, continuous progression, and optional attempt/time limits. Human-like dragging uses smooth, small path changes and slightly varied press/release positions.
+
+Temporary recognition uncertainty keeps the session active and waits for confirmed screens. A missed map entry is retried using the currently recognized button. A temporary USB or video-stream interruption reconnects automatically and preserves session counters. Space pauses/resumes tt tool; Esc ends its session. The game’s own auto battle may continue after the tool stops sending input.
+
+[Main-stage instructions and recovery behavior](docs/FORMATIONS.md)
+
+![Rounded 5×5 guide popup with muted red and green form comparisons](docs/images/tt-tool/en-formations.png)
+
+*These screenshots use bundled game examples and illustrative session data; they do not report a measured run or guarantee a clear.*
 
 ## Updates and maintenance
 
 From the bottom of the window, choose **Maintenance → Check for updates**. From v1.0.5 onward, installed copies can download and verify a new release, then update in place after you confirm.
 
-If your installed app shows v1.1.0, v1.2.0, or v1.3.0, close tt tool and run the v1.0.6 installer once. The app keeps your settings. Use **Open releases** if you need to download the installer manually.
+For an early build that uses the former numbering v1.1.0, v1.2.0 or v1.3.0 and has no Main stages tab, close tt tool and install the current 1.1.0 package once. Settings are preserved. The current 1.1.0 release already includes Main stages and needs no such migration.
 
 Open the app and data folders or start the uninstaller from **Maintenance**. The uninstall confirmation shows the installation folder. Updates preserve your data, and uninstall keeps it by default. Select **Also delete local tt tool data** to remove it. Windows may display **Unknown publisher** because the installer is unsigned. [Windows installer guide](docs/INSTALLER.md)
 
