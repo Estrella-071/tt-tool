@@ -4,6 +4,26 @@ import cv2
 import numpy as np
 
 
+def is_exchange_screen(image):
+    """Recognize the three-price exchange panel independently of its text."""
+    if image is None or image.ndim != 3 or image.shape[2] != 3:
+        return False
+    scaled = cv2.resize(image, (360, 800), interpolation=cv2.INTER_AREA)
+    hsv = cv2.cvtColor(scaled, cv2.COLOR_BGR2HSV)
+    header = hsv[170:211, 30:330]
+    purple = ((header[:, :, 0] >= 110) & (header[:, :, 0] <= 165)
+              & (header[:, :, 1] >= 50))
+    if purple.mean() < .5:
+        return False
+    for x in (44, 138, 232):
+        button = hsv[597:631, x:x+84]
+        green = ((button[:, :, 0] >= 35) & (button[:, :, 0] <= 90)
+                 & (button[:, :, 1] >= 100) & (button[:, :, 2] >= 120))
+        if green.mean() < .45:
+            return False
+    return True
+
+
 def error_dialog_target(image):
     """Return a confirmed error dialog's green-button center, crop-normalized.
 
@@ -147,12 +167,15 @@ class RuinsGeometry:
             return max(choices, default=(0,None), key=lambda item:item[0])[1]
         if state == 'CLAIM':
             choices = []
-            for x,y,w,h,area in self._components(hsv, (35,100,120), (90,255,255)):
-                cx,cy=x+w/2,y+h/2
-                if (75 <= w <= 240 and 16 <= h <= 80 and w/h >= 2
-                        and 90 <= cx <= 270 and 610 <= cy <= 780
-                        and y+h < 799 and area >= w*h*.35):
-                    choices.append((area, self._normal(cx-180,cy-750)))
+            for top in (0, 700):
+                region = hsv.copy()
+                region[:top] = 0
+                for x,y,w,h,area in self._components(region, (35,100,120), (90,255,255)):
+                    cx,cy=x+w/2,y+h/2
+                    if (75 <= w <= 240 and 16 <= h <= 80 and w/h >= 2
+                            and 90 <= cx <= 270 and 610 <= cy <= 780
+                            and y+h < 799 and area >= w*h*.35):
+                        choices.append((area, self._normal(cx-180,cy-750)))
             return max(choices, default=(0,None), key=lambda item:item[0])[1]
         if state == 'BOSS':
             left = self._components(hsv, (35,70,45), (85,255,200), 9)

@@ -2,7 +2,7 @@
 
 [English](INSTALLER.md) · [繁體中文](INSTALLER.zh-TW.md) · [日本語](INSTALLER.ja.md) · [한국어](INSTALLER.ko.md)
 
-[下載 tt-tool-1.1.0-windows-x64-setup.exe](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.0/tt-tool-1.1.0-windows-x64-setup.exe)，適用於 x64 的 Windows 10 22H2 或 Windows 11。安裝程式包含 Python、Qt 與本機影像辨識套件。連接手機另需 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) 與 [FFmpeg](https://ffmpeg.org/download.html#build-windows)。
+[下載 tt-tool-1.1.1-windows-x64-setup.exe](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.1/tt-tool-1.1.1-windows-x64-setup.exe)，適用於 x64 的 Windows 10 22H2 或 Windows 11。安裝程式包含 Python、Qt 與本機影像辨識套件。連接手機另需 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) 與 [FFmpeg](https://ffmpeg.org/download.html#build-windows)。
 
 ## 安裝與開啟
 
@@ -33,10 +33,10 @@ tt tool 會從使用者的 `Path` 尋找 `adb.exe` 與 `ffmpeg.exe`。從裝置�
 
 ## 驗證下載
 
-安裝資訊的發行者為 **71**。安裝程式沒有 Authenticode 簽章，Windows 可能顯示 **未知的發行者**。手動下載時，可與[同一 GitHub 版本的校驗檔](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.0/SHA256SUMS.txt)比較 SHA-256。
+安裝資訊的發行者為 **71**。安裝程式沒有 Authenticode 簽章，Windows 可能顯示 **未知的發行者**。手動下載時，可與[同一 GitHub 版本的校驗檔](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.1/SHA256SUMS.txt)比較 SHA-256。
 
 ```powershell
-Get-FileHash .\tt-tool-1.1.0-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\tt-tool-1.1.1-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 ## 建置與驗證安裝程式

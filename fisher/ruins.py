@@ -6,10 +6,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 from .config import ROOT
-from .ruins_geometry import RuinsGeometry, shifted_to_reference, side_viewport, error_dialog_target
+from .ruins_geometry import RuinsGeometry, shifted_to_reference, side_viewport, error_dialog_target, is_exchange_screen
 from .ruins_odds import recognize_probability
 from .ruins_battle_result import is_battle_result
-from .ruins_chest import chest_button_target
+from .ruins_chest import chest_button_target, card_reward_target, lobby_reward_target
 from .vision import read_image
 
 
@@ -55,6 +55,8 @@ class RuinsDetector:
         return recognize_probability(hsv, self.digits)
 
     def detect(self, image):
+        if is_exchange_screen(image):
+            return RuinsObservation('UNKNOWN')
         if not self.adaptive:
             self._frame_number += 1
             scaled=cv2.resize(image,(360,800),interpolation=cv2.INTER_AREA)
@@ -86,7 +88,7 @@ class RuinsDetector:
             self._frame_number += 1
             return RuinsObservation('ERROR',confidence=.98,target=(left+width*error[0],error[1]))
         obs = self._detect_scaled(shifted_to_reference(scaled, self.geometry.offset))
-        if obs.state == 'CHEST' and obs.target is not None:
+        if obs.state in ('CHEST', 'CARD_REWARD', 'LOBBY_REWARD') and obs.target is not None:
             # The button was detected in reference coordinates. Map it back
             # to the original cropped frame, including calibration and bars.
             x, y = obs.target
@@ -138,6 +140,12 @@ class RuinsDetector:
             return RuinsObservation('BOSS', chance, score, base, bonus, red, red_uncertain=red_uncertain)
         if is_battle_result(scaled):
             return RuinsObservation('BATTLE_RESULT')
+        lobby_reward = lobby_reward_target(scaled)
+        if lobby_reward is not None:
+            return RuinsObservation('LOBBY_REWARD', confidence=.95, target=lobby_reward)
+        card_target = card_reward_target(scaled)
+        if card_target is not None:
+            return RuinsObservation('CARD_REWARD', confidence=.95, target=card_target)
         chest_target = chest_button_target(scaled)
         if chest_target is not None:
             return RuinsObservation('CHEST', confidence=.95, target=chest_target)
@@ -182,10 +190,12 @@ class RuinsController:
     BOSS_FIGHT_AFTER = 2.5
     BOSS_MAX_GAP = .75
     UNCERTAIN_INPUT_TIMEOUT = 12.0
-    RETRY = {'LOBBY': 5., 'ADVANCE': 5., 'REWARD': 2.,
-             'CLAIM': 5., 'FIGHT': 8., 'RETREAT': 8., 'ERROR': 8., 'CHEST': 3.}
+    RETRY = {'LOBBY': 1.2, 'ADVANCE': 1.2, 'REWARD': 1.2,
+             'CLAIM': 5., 'FIGHT': 8., 'RETREAT': 8., 'ERROR': 8., 'CHEST': 3., 'CARD_REWARD': 3., 'LOBBY_REWARD': 3.}
     LABELS = {'LOBBY': '遺跡入口', 'ADVANCE': '探險中', 'REWARD': '發現寶藏',
               'BOSS': '遭遇首領', 'BATTLE_RESULT': '戰鬥結果', 'CLAIM': '探險結算', 'CHEST': '開啟寶箱', 'MILESTONE': '抵達遺跡新區域', 'ERROR': '遊戲錯誤提示', 'UNKNOWN': '等待畫面確認'}
+    LABELS['CARD_REWARD'] = '開啟寶箱'
+    LABELS['LOBBY_REWARD'] = '領取入口獎勵'
 
     def __init__(self, settings=None, rng=None):
         self.configure(settings or {})
@@ -305,7 +315,7 @@ class RuinsController:
         if obs.state == 'BOSS':
             stable = boss_confirmed
         if stable:
-            if obs.state in ('LOBBY', 'ADVANCE', 'REWARD', 'CLAIM', 'BATTLE_RESULT', 'CHEST'):
+            if obs.state in ('LOBBY', 'ADVANCE', 'REWARD', 'CLAIM', 'BATTLE_RESULT', 'CHEST', 'CARD_REWARD', 'LOBBY_REWARD'):
                 # Retain contradictory odds through unknown frames, foreground
                 # interruptions and single-frame false state detections. A
                 # confirmed battle-result ribbon ends the previous encounter.
@@ -316,9 +326,13 @@ class RuinsController:
             if obs.state not in ('ERROR','UNKNOWN') and self.error_attempts:
                 self.error_attempts = 0
                 self.last_action.pop('ERROR',None)
-            if obs.state in ('REWARD','MILESTONE','BOSS','CLAIM','CHEST'):
+            if obs.state in ('REWARD','MILESTONE','BOSS','CLAIM','CHEST','CARD_REWARD','LOBBY_REWARD'):
                 self.last_action.pop('ADVANCE', None)
-            if obs.state in ('ADVANCE', 'REWARD', 'BOSS', 'CLAIM', 'CHEST') and self.lobby_latched:
+            if obs.state in ('ADVANCE', 'REWARD', 'BOSS', 'CLAIM', 'CHEST', 'CARD_REWARD', 'LOBBY_REWARD'):
+                self.last_action.pop('LOBBY', None)
+            if obs.state in ('ADVANCE', 'BOSS', 'CLAIM', 'LOBBY', 'CHEST', 'CARD_REWARD', 'LOBBY_REWARD'):
+                self.last_action.pop('REWARD', None)
+            if obs.state in ('ADVANCE', 'REWARD', 'BOSS', 'CLAIM', 'CHEST', 'CARD_REWARD') and self.lobby_latched:
                 self.started += 1
                 self.lobby_latched = False
             if obs.state == 'LOBBY' and self.claim_latched:
@@ -357,9 +371,9 @@ class RuinsController:
             if not stable or obs.state == 'UNKNOWN':
                 return None
             action = obs.state
-        if action not in self.POINTS and action not in ('ERROR', 'CHEST'):
+        if action not in self.POINTS and action not in ('ERROR', 'CHEST', 'CARD_REWARD', 'LOBBY_REWARD'):
             return None
-        if action in ('ERROR', 'CHEST') and obs.target is None:
+        if action in ('ERROR', 'CHEST', 'CARD_REWARD', 'LOBBY_REWARD') and obs.target is None:
             return None
         if now-self.last_touch < .8:
             return None

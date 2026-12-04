@@ -146,6 +146,48 @@ class QtLayoutTests(unittest.TestCase):
                              [['adb.exe', 'version'], [str(path), '-version']])
             refresh.assert_called_once_with()
 
+    def test_startup_capture_retries_transient_disconnect_for_selected_device(self):
+        self.w.selected_device = 'fixture'
+        self.w.devices = [Device('fixture', 'device')]
+        self.w.update_device_items()
+        with patch('qt_fishing.Adb') as adb, patch('qt_fishing.PhoneRunner') as factory, \
+                patch('qt_fishing.shutil.which', return_value='ffmpeg'), \
+                patch('qt_fishing.time.sleep'), \
+                patch.object(self.w, 'background', side_effect=lambda work, done: done(work())):
+            adb.return_value.capture.side_effect = [OSError('device offline'),
+                Mock(image=np.zeros((800, 360, 3), dtype=np.uint8))]
+            self.w.connect_device()
+            self.assertEqual(adb.return_value.capture.call_count, 2)
+            self.assertEqual(factory.call_args.args[1], 'fixture')
+            self.assertEqual(self.w.preferred_device, 'fixture')
+            self.w.runner = None
+
+    def test_remembers_selected_device_during_discovery_loss_without_switching_to_another(self):
+        self.w.preferred_device = self.w.selected_device = 'phone'
+        with patch('qt_fishing.Adb') as adb, \
+                patch.object(self.w, 'background', side_effect=lambda work, done: done(work())), \
+                patch.object(self.w, 'connect_device') as connect:
+            adb.return_value.devices.return_value = [Device('emulator', 'device')]
+            self.real_refresh(self.w)
+            self.assertIsNone(self.w.selected_device)
+            self.assertEqual(self.w.preferred_device, 'phone')
+            self.assertEqual(self.w.headline.text(), '等待上次選擇的手機重新連線')
+            connect.assert_not_called()
+            adb.return_value.devices.return_value = [Device('emulator', 'device'), Device('phone', 'device')]
+            self.real_refresh(self.w)
+            self.assertEqual(self.w.selected_device, 'phone')
+            connect.assert_called_once_with()
+
+    def test_fatal_runner_message_is_not_overwritten_by_a_later_status(self):
+        runner = self.raw_preview_runner(None)
+        runner.messages.put({'error': 'stream failed', 'fatal': True})
+        runner.messages.put({'status': 'ready', 'state': '', 'reason': '', 'image': None,
+                             'fps': 0., 'age_ms': 0., 'casts': 0, 'results': 0})
+        self.w.runner = runner
+        self.w.poll()
+        self.assertIsNone(self.w.runner)
+        self.assertIn('stream failed', self.w.detail.text())
+
     def test_start_arms_fishing_not_observation(self):
         runner=Mock();runner.active.is_set.return_value=False;runner.session_started.is_set.return_value=False;runner.settings=self.w.settings();self.w.runner=runner
         with patch.object(self.w,'save',return_value=runner.settings):self.w.start()

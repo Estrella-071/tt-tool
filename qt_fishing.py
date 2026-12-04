@@ -250,6 +250,7 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.connection_diagnostic = ''
         self.ui_preferences = {}
         self.selected_device = None
+        self.preferred_device = None
         self.guide_coverage = None
         self.formation_details = None
         self.session_stats = None
@@ -782,11 +783,19 @@ class FishingWindow(QtWidgets.QMainWindow):
             self.usb_help.show()
             self.devices = devices
             authorized = [d.serial for d in devices if d.state == 'device']
-            if self.selected_device not in authorized:
+            if self.preferred_device in authorized:
+                self.selected_device = self.preferred_device
+            elif self.preferred_device is not None:
+                self.selected_device = None
+            elif self.selected_device not in authorized:
                 self.selected_device = authorized[0] if len(authorized) == 1 else None
             self.update_device_items()
-            if self.auto_connect and len(authorized)==1:
+            if self.auto_connect and self.selected_device in authorized and (len(authorized)==1 or self.preferred_device is not None):
                 self.set_text(self.headline,'正在連線手機');self.set_text(self.detail,'正在載入手機畫面。');self.connect_device();return
+            if self.preferred_device is not None and self.preferred_device not in authorized:
+                self.set_text(self.headline, '等待上次選擇的手機重新連線')
+                self.set_text(self.detail, '若要改用其他裝置，請從清單選擇並連線。')
+                return
             self.set_text(self.headline,'選擇手機' if devices else '未偵測到手機')
             if authorized:
                 detail = '請選擇已授權的裝置並連線。'
@@ -812,6 +821,7 @@ class FishingWindow(QtWidgets.QMainWindow):
         value = self.device.itemData(index)
         if isinstance(value, str) or value is None:
             self.selected_device = value
+            self.preferred_device = value
             return
         self.device.setCurrentIndex(max(0, self.device.findData(self.selected_device)))
         if value == self.SCAN_ACTION:
@@ -827,6 +837,11 @@ class FishingWindow(QtWidgets.QMainWindow):
         serial = self.device.currentData()
         if not any(device.serial == serial and device.state == 'device' for device in self.devices):
             self.set_text(self.detail,'請選擇已授權的手機。');return
+        # A deliberate new connection re-enables discovery after Disconnect.
+        # Remember the choice before capture so a failed first capture cannot
+        # cause a later scan to silently select a different device.
+        self.selected_device = self.preferred_device = serial
+        self.auto_connect = True
         if not shutil.which(self.ffmpeg_path):
             self.auto_connect = False
             self.show_connection_failure('找不到 FFmpeg，請在連線工具中指定位置')
@@ -835,8 +850,16 @@ class FishingWindow(QtWidgets.QMainWindow):
         except (ValueError,OSError) as exc:self.set_text(self.detail,str(exc));return
         def work():
             adb=Adb(self.adb_path,serial)
-            try:return adb.capture()
-            finally:adb.close()
+            try:
+                for attempt in range(3):
+                    try:
+                        return adb.capture()
+                    except OSError as exc:
+                        if attempt == 2 or not FormationsRunner._transient_connection_error(exc):
+                            raise
+                        time.sleep(.4 * (attempt + 1))
+            finally:
+                adb.close()
         def done(frame):
             self.remember_connection_diagnostic('')
             if frame.image.shape[0] < frame.image.shape[1]:
@@ -852,6 +875,7 @@ class FishingWindow(QtWidgets.QMainWindow):
             runner_type = {'fishing': PhoneRunner, 'ruins': RuinsRunner,
                            'formations': FormationsRunner}[self.mode]
             self.runner = runner_type(self.adb_path, serial, cfg, shape, ffmpeg=self.ffmpeg_path)
+            self.selected_device = self.preferred_device = serial
             self.clear_preview('等待手機畫面')
             self.runner.full_preview.set()
             self.runner.start()
@@ -1149,7 +1173,14 @@ class FishingWindow(QtWidgets.QMainWindow):
         if not self.runner:return
         self.poll_formation_preview()
         latest=None
-        while not self.runner.messages.empty():latest=self.runner.messages.get_nowait()
+        failure=None
+        while not self.runner.messages.empty():
+            message=self.runner.messages.get_nowait()
+            if 'error' in message:
+                failure=message
+            latest=message
+        if failure is not None:
+            latest=failure
         if not latest:return
         if latest.get('diagnostic'):
             self.remember_connection_diagnostic(latest['diagnostic'])

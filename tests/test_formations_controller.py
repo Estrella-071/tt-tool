@@ -48,6 +48,28 @@ class ControllerTests(unittest.TestCase):
         self.controller.commit(action, self.now)
         self.now += 1.
 
+    def test_incomplete_guide_confirmation_follows_start_without_counting_again(self):
+        self.controller.stage = self.controller.verified_stage = (26, 45)
+        self.controller.verification_current = True
+        self.commit(FormationAction('start'))
+        prompt = observation(state='UNDERFILLED', stage=None)
+        prompt.targets = {'confirm_underfilled': (.735, .59)}
+        confirm = self.stable(prompt)
+        self.assertEqual(confirm.name, 'confirm_underfilled')
+        self.commit(confirm)
+        self.assertIsNone(self.controller.observe(prompt, self.now))
+        self.assertEqual(self.controller.started, 1)
+        self.assertEqual(self.controller.guide_attempted_stage, (26, 45))
+        self.assertIsNone(self.stable(observation(state='BATTLE')))
+        self.assertEqual(self.controller.battle_stage, (26, 45))
+
+    def test_incomplete_prompt_requires_a_start_or_manual_recovery(self):
+        prompt = observation(state='UNDERFILLED', stage=None)
+        prompt.targets = {'confirm_underfilled': (.735, .59)}
+        self.assertIsNone(self.stable(prompt))
+        self.controller.manual_intervention = True
+        self.assertEqual(self.controller.observe(prompt, self.now).name, 'confirm_underfilled')
+
     def prepared(self):
         action = self.stable(observation())
         self.assertEqual(action.name, "water")
@@ -1065,12 +1087,43 @@ class ControllerTests(unittest.TestCase):
         self.assertIsNone(self.stable(observation(state='BATTLE', stage=(26, 5))))
         self.assertTrue(self.controller.manual_intervention)
         self.assertEqual(self.controller.started, 0)
+        self.assertIsNone(self.stable(observation(count=15, stage=(26, 53))))
         self.assertIsNone(self.stable(observation(state='BATTLE', stage=(26, 53))))
         self.assertEqual(self.controller.started, 1)
         retry = self.stable(observation(state='LOSS', stage=(26, 53)))
         self.assertEqual(retry.name, 'retry')
         self.assertTrue(self.controller.manual_intervention)
         self.assertEqual(self.controller.failures[(26, 53)], 2)
+
+    def test_manual_wait_survives_navigation_and_unrelated_battle(self):
+        self.controller.guide_attempted_stage = (26, 45)
+        self.controller.stage = self.controller.battle_stage = (26, 45)
+        self.commit(self.stable(observation(state='LOSS')))
+        self.assertIsNone(self.stable(observation(count=15)))
+        for state in ('HOME', 'MAP', 'UNKNOWN'):
+            self.assertIsNone(self.stable(observation(state=state, stage=None)))
+        self.controller.invalidate()
+        self.assertIsNone(self.stable(observation(state='BATTLE', stage=(26, 46))))
+        self.assertTrue(self.controller.manual_intervention)
+        self.assertIsNone(self.stable(observation(state='BATTLE', stage=(26, 45))))
+        self.assertTrue(self.controller.manual_intervention)
+        self.assertIsNone(self.stable(observation(count=15)))
+        self.assertIsNone(self.stable(observation(state='BATTLE', stage=(26, 45))))
+        self.assertFalse(self.controller.manual_intervention)
+
+    def test_failed_manual_attempt_does_not_auto_replace_it_with_another_guide(self):
+        self.controller.guide_attempted_stage = (26, 44)
+        self.controller.stage = self.controller.battle_stage = (26, 45)
+        self.controller.manual_intervention = True
+        self.controller.manual_stage = (26, 45)
+        self.assertIsNone(self.stable(observation(count=15)))
+        self.assertIsNone(self.stable(observation(state='BATTLE')))
+        self.assertEqual(self.controller.manual_attempt_stage, (26, 45))
+        retry = self.stable(observation(state='LOSS', stage=None))
+        self.commit(retry)
+        self.assertIsNone(self.stable(observation(count=15)))
+        self.assertTrue(self.controller.manual_intervention)
+        self.assertFalse(self.controller.failure_recovery)
 
     def test_manual_wait_survives_unknown_screen_and_missing_retry_target(self):
         self.controller.guide_attempted_stage = (26, 45)

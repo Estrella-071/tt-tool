@@ -75,6 +75,7 @@ class FormationDetector:
         'win_continue': (.59, .91, .99, .98),
         'progress_unlock': (.17, .18, .98, .92),
         'progress_star': (.00, .40, .19, .70),
+        'underfilled_warning': (.00, .25, .28, .42),
     }
 
     def __init__(self, catalog=None, assets=None):
@@ -491,7 +492,24 @@ class FormationDetector:
         stage = self._stage(larger)
         state, confidence, targets = 'UNKNOWN', 0., {}
         continue_button = self._continue_button(scaled)
-        if (match('progress_star')[1] is not None and match('map_close')[1] is not None
+        # The underfilled-team prompt uses the same illustration in all game
+        # languages. Require its illustration, white panel and both colored
+        # buttons together so unrelated green confirmation dialogs cannot match.
+        hsv = cv2.cvtColor(scaled, cv2.COLOR_BGR2HSV)
+        panel = scaled[365:440, 115:350]
+        green = hsv[455:490, 210:320]
+        purple = hsv[455:490, 40:150]
+        underfilled = (match('underfilled_warning')[1] is not None
+                       and np.mean(np.min(panel, axis=2) > 225) > .55
+                       and np.mean((green[:, :, 0] >= 35) & (green[:, :, 0] <= 90)
+                                   & (green[:, :, 1] > 110)) > .35
+                       and np.mean((purple[:, :, 0] >= 95) & (purple[:, :, 0] <= 145)
+                                   & (purple[:, :, 1] > 35)) > .35)
+        if underfilled:
+            state, confidence = 'UNDERFILLED', match('underfilled_warning')[0]
+            targets = {'confirm_underfilled': (.735, .59)}
+            stage = None
+        elif (match('progress_star')[1] is not None and match('map_close')[1] is not None
                 and self._progress_lane(scaled) and match('progress_unlock')[1] is not None):
             state = 'PROGRESS'
             confidence = min(match('progress_unlock')[0], match('progress_star')[0],

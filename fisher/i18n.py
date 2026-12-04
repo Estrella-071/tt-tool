@@ -13,6 +13,8 @@ LANGUAGE_OPTIONS = (
 
 # Keys are Traditional Chinese UI strings. Values are English, Japanese and Korean.
 _TEXT = {
+    '等待上次選擇的手機重新連線': ('Waiting for the selected phone to reconnect', '選択したスマートフォンの再接続を待機中', '선택한 휴대전화가 다시 연결되기를 기다리는 중'),
+    '若要改用其他裝置，請從清單選擇並連線。': ('To use another device, select it from the list and connect.', '別の端末を使う場合は一覧から選択して接続してください。', '다른 기기를 사용하려면 목록에서 선택한 후 연결하세요.'),
     '查看授權': ('View license', 'ライセンスを表示', '라이선스 보기'),
     '找不到授權檔案。': ('The license file is missing.', 'ライセンスファイルが見つかりません。', '라이선스 파일이 없습니다.'),
     '手機畫面沒有更新': ('The phone video stopped updating', '端末の映像が更新されていません', '휴대전화 화면이 갱신되지 않습니다'),
@@ -458,6 +460,7 @@ _TEXT = {
     '探險結算': ('Adventure results', '探検結果', '탐험 결과'),
     '抵達遺跡新區域': ('New ruins area reached', '遺跡の新エリアに到達', '유적의 새 구역에 도착'),
     '等待畫面確認': ('Waiting for screen confirmation', '画面の確認を待機中', '화면 확인 대기 중'),
+    '畫面辨識暫時失敗，正在重試': ('Screen recognition temporarily failed; retrying', '画面認識が一時的に失敗しました。再試行中', '화면 인식이 일시적으로 실패하여 다시 시도 중'),
     '準備下鉤': ('Ready to cast', '投入準備', '던지기 준비'),
     '等待上鉤': ('Waiting for a bite', 'アタリ待ち', '입질 대기'),
     '需要拉鉤': ('Reel in', '引き上げ', '낚싯대 당기기'),

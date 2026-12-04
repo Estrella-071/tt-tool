@@ -4,6 +4,8 @@ from collections import deque
 import time
 import cv2
 from .adb import crop_frame
+from .ruins_geometry import is_exchange_screen, shifted_to_reference
+from .ruins_chest import card_reward_target, lobby_reward_target
 from .phone_runtime import PhoneRunner
 from .ruins import RuinsController, RuinsDetector
 from .ruins_diagnostics import BossDiagnostics
@@ -54,6 +56,7 @@ class RuinsRunner(PhoneRunner):
         started = time.perf_counter()
         retry_at = 0.
         attempts = 0
+        vision_failures = 0
         times = deque(maxlen=30)
         last_saved_offset = saved_offset or (0., 0.)
         last_profile_write = started
@@ -134,7 +137,25 @@ class RuinsRunner(PhoneRunner):
                     last_frame = frame
                     last_scan = now
                     raw, box = crop_frame(frame.image, self.settings['crop'])
-                    obs = detector.detect(raw)
+                    try:
+                        obs = detector.detect(raw)
+                    except (cv2.error, SystemError, MemoryError) as exc:
+                        # OpenCV can fail transiently under system resource pressure.
+                        # Discard this frame and never act on a stale observation.
+                        controller.clear_observation()
+                        obs = last_frame = None
+                        vision_failures += 1
+                        self.status = '畫面辨識暫時失敗，正在重試'
+                        self.emit({'status': self.status, 'state': '等待畫面確認',
+                                   'reason': str(exc), 'active': self.active.is_set(),
+                                   'casts': controller.started, 'results': controller.completed,
+                                   'fps': 0., 'capture_fps': self.capture.fps(now),
+                                   'age_ms': 0., 'image': None})
+                        self.stop.wait(min(.25 * 2**min(vision_failures-1, 3), 2.))
+                        continue
+                    if vision_failures:
+                        vision_failures = 0
+                        self.status = '自動探險中' if self.active.is_set() else '畫面已就緒，可以開始探險。'
                     active_message = '觀察測試中 · 不點擊' if self.observe_only else '自動探險中'
                     self._usable_frame(now, '畫面已就緒，可以開始探險。', active_message)
                     crop_offset = (detector.geometry.offset[0]*detector.viewport[1],detector.geometry.offset[1])
@@ -152,9 +173,20 @@ class RuinsRunner(PhoneRunner):
                         action = controller.observe(obs, now)
                         input_result = 'observe_only' if action and self.observe_only else None
                         if action and not self.observe_only:
-                            input_result = self._ruins_tap(controller, action, frame, box,
-                                                           None if controller.fallback_fight else obs.chance,
-                                                           detector.geometry.offset, detector.viewport, obs.target)
+                            try:
+                                input_result = self._ruins_tap(controller, action, frame, box,
+                                                               None if controller.fallback_fight else obs.chance,
+                                                               detector.geometry.offset, detector.viewport, obs.target)
+                            except (cv2.error, SystemError, MemoryError):
+                                # If input may have been sent, require fresh
+                                # confirmation before attempting it again.
+                                controller.commit(action, time.perf_counter(), uncertain=True)
+                                controller.clear_observation()
+                                obs = last_frame = None
+                                vision_failures += 1
+                                self.status = '畫面辨識暫時失敗，正在重試'
+                                self.stop.wait(.25)
+                                continue
                         diagnostics.observe(obs, controller, action, now, input_result)
                     else:
                         controller.clear_observation()
@@ -180,10 +212,6 @@ class RuinsRunner(PhoneRunner):
                             reason = f'{reward}勝率 {obs.base}%{bonus} = {obs.chance}% · {choice}（門檻 {threshold}%）'
                     elif self.active.is_set() and not self.foreground_ready(now):
                         reason = '等待遊戲恢復前景'
-                    elif controller.last_boss is not None:
-                        chance, choice = controller.last_boss
-                        value = f'{chance}%' if chance is not None else '勝率未辨明'
-                        reason = f'最近首領 {value} · {choice}'
                     fps = (len(times)-1)/(times[-1]-times[0]) if len(times)>1 and times[-1]>times[0] else 0.
                     self.emit({'status': self.status, 'state': controller.LABELS[obs.state], 'reason': reason,
                                'casts': controller.started, 'results': controller.completed,
@@ -207,14 +235,30 @@ class RuinsRunner(PhoneRunner):
                 or not self.foreground_ready(now)
                 or now-frame.captured_at > self.settings['max_frame_age']):
             return 'not_sent'
+        latest, error = self.capture.peek()
+        if (error is not None or latest is None
+                or now-latest.captured_at > self.settings['max_frame_age']
+                or is_exchange_screen(frame.image) or is_exchange_screen(latest.image)):
+            return 'not_sent'
+        if action in ('CARD_REWARD', 'LOBBY_REWARD'):
+            x, y, w, h = box
+            latest_crop = latest.image[y:y+h, x:x+w]
+            left, width = viewport or (0., 1.)
+            x1 = max(0, min(latest_crop.shape[1]-1, round(left*latest_crop.shape[1])))
+            x2 = max(x1+1, min(latest_crop.shape[1], round((left+width)*latest_crop.shape[1])))
+            scaled = cv2.resize(latest_crop[:, x1:x2], (360, 800), interpolation=cv2.INTER_AREA)
+            scaled = shifted_to_reference(scaled, RuinsGeometry.bounded(offset) or (0., 0.))
+            check = card_reward_target if action == 'CARD_REWARD' else lobby_reward_target
+            if check(scaled) is None:
+                return 'not_sent'
         x, y, w, h = box
-        if action in ('ERROR', 'CHEST'):
+        if action in ('ERROR', 'CHEST', 'CARD_REWARD', 'LOBBY_REWARD'):
             if target is None:return 'not_sent'
             point = target
         else:
             point = self.settings.get('ruins_points', {}).get(action, controller.POINTS[action])
         fx, fy = point
-        if action not in ('ERROR', 'CHEST') and self.settings.get('layout_mode', 'auto') == 'auto':
+        if action not in ('ERROR', 'CHEST', 'CARD_REWARD', 'LOBBY_REWARD') and self.settings.get('layout_mode', 'auto') == 'auto':
             dx, dy = RuinsGeometry.bounded(offset) or (0., 0.)
             left, width = viewport or (0., 1.)
             default = controller.POINTS[action]

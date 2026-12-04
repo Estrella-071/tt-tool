@@ -25,6 +25,7 @@ class FormationsController:
         "UNKNOWN": "等待確認畫面", "HOME": "遊戲主畫面", "MAP": "主線地圖",
         "PREP": "主線佈陣", "BATTLE": "主線戰鬥", "TRANSITION": "戰鬥切換中",
         "LOSS": "挑戰失敗", "WIN": "挑戰成功",
+        "UNDERFILLED": "主線佈陣",
         "PROGRESS": "推關解鎖獎勵",
     }
 
@@ -72,6 +73,8 @@ class FormationsController:
         self.failure_recovery = False
         self.manual_intervention = False
         self.manual_stage = None
+        self.manual_board_seen = False
+        self.manual_attempt_stage = None
         self._manual_retry_sent = False
         self._manual_failure_counted = False
         self._manual_progress_stage = None
@@ -240,6 +243,15 @@ class FormationsController:
             # preparation now follows the normal empty-board rebuild, never
             # a replay of the drag that may already have reached the phone.
             self.input_recovery_at = None
+        if obs.state == 'UNDERFILLED':
+            # Only a battle start initiated by us or by the user in manual
+            # recovery may accept this specific incomplete-team prompt.
+            if ((self.pending is not None and self.pending.name in ('start', 'confirm_underfilled'))
+                    or self.manual_intervention):
+                if self.pending is not None and self.pending.name == 'confirm_underfilled' and now-self.pending_at < 2.:
+                    return None
+                return self._tap(obs, 'confirm_underfilled', '等待戰鬥結果')
+            return None
         if self.manual_intervention or self.failure_recovery:
             action = self._observe_failure_recovery(obs, now)
             if (action is not None or obs.state != 'PREP'
@@ -273,9 +285,11 @@ class FormationsController:
             if loss_stage is not None and not self._plausible_stage(loss_stage):
                 loss_stage = None
             self.manual_intervention = (loss_stage is not None
-                                        and self._has_attempted_guide(loss_stage))
+                                        and (self._has_attempted_guide(loss_stage)
+                                             or self.manual_attempt_stage == tuple(loss_stage)))
             self.failure_recovery = not self.manual_intervention
             self.manual_stage = loss_stage or self.battle_stage or self.stage
+            self.manual_board_seen = False
             self._manual_retry_sent = False
             self._manual_failure_counted = False
             self._manual_progress_stage = self.battle_stage
@@ -482,18 +496,24 @@ class FormationsController:
         current = tuple(obs.stage) if isinstance(obs.stage, (tuple, list)) else None
         confirmed = (current is not None and current == self.confirmed_stage
                      and self._plausible_stage(current))
+        if self.manual_intervention and obs.state in ('HOME', 'MAP'):
+            self.manual_board_seen = False
         if obs.state == 'PREP' and not confirmed and not self.manual_intervention:
             if self.stage_missing_at is None:
                 self.stage_missing_at = now
             if now-self.stage_missing_at >= 8.:
                 return self._hold('無法確認目前關卡，持續等待')
             return None
-        if obs.state == 'BATTLE' and confirmed:
+        if (obs.state == 'BATTLE' and confirmed
+                and (not self.manual_intervention
+                     or (self.manual_board_seen and current == self.manual_stage))):
             self._record_manual_progress(current)
             self._count_manual_failure(current)
             self.failure_recovery = False
             self.manual_intervention = False
             self.manual_stage = None
+            self.manual_board_seen = False
+            self.manual_attempt_stage = current
             self._manual_retry_sent = False
             self._manual_failure_counted = False
             self._manual_progress_stage = None
@@ -506,10 +526,14 @@ class FormationsController:
             self.reason = '已偵測到手動開戰，繼續自動推關'
             return None
         if obs.state == 'PREP' and confirmed:
+            if self.manual_intervention and self.manual_stage is not None and current != self.manual_stage:
+                return None
             self.manual_stage = current
+            self.manual_board_seen = True
             self._record_manual_progress(current)
             self._count_manual_failure(current)
-            if not self.manual_intervention and not self._has_attempted_guide(current):
+            if (not self.manual_intervention and not self._has_attempted_guide(current)
+                    and self.manual_attempt_stage != current):
                 self.failure_recovery = False
                 self.manual_stage = None
                 self.battle_stage = None
@@ -722,6 +746,7 @@ class FormationsController:
             self.roster_right_swipes = min(5, self.roster_right_swipes + 1)
             self.scroll_signature = self.scroll_stable_at = None
         elif action.name == "start":
+            self.manual_attempt_stage = None
             if self.verification_current and self.verified_stage == self.stage:
                 self.guide_attempted_stage = tuple(self.stage)
             self.started += 1

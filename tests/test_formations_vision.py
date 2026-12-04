@@ -24,6 +24,22 @@ class FormationVisionTests(unittest.TestCase):
     def image(self, name):
         return read_image(FIXTURES / (name+'.jpg'))
 
+    def test_underfilled_prompt_requires_illustration_and_both_buttons(self):
+        image = self.image('underfilled')
+        for width, height in ((360, 800), (720, 1600), (1200, 2670)):
+            with self.subTest(size=(width, height)):
+                sample = cv2.resize(image, (width, height), interpolation=cv2.INTER_LINEAR)
+                obs = self.detector.detect(sample, recognize_roster=False)
+                self.assertEqual(obs.state, 'UNDERFILLED')
+                self.assertEqual(obs.targets['confirm_underfilled'], (.735, .59))
+        for region in ((slice(240, 310), slice(15, 78)),
+                       (slice(455, 490), slice(210, 320)),
+                       (slice(455, 490), slice(40, 150))):
+            damaged = image.copy()
+            damaged[region] = 0
+            self.assertNotEqual(self.detector.detect(damaged, recognize_roster=False).state,
+                                'UNDERFILLED')
+
     def test_real_phone_screens_have_distinct_controls(self):
         for name, state in (('prep', 'PREP'), ('map', 'MAP'),
                             ('map_retry', 'MAP'), ('begin', 'TRANSITION'),

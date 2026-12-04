@@ -2,7 +2,7 @@
 
 [English](INSTALLER.md) · [繁體中文](INSTALLER.zh-TW.md) · [日本語](INSTALLER.ja.md) · [한국어](INSTALLER.ko.md)
 
-Download [tt-tool-1.1.0-windows-x64-setup.exe](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.0/tt-tool-1.1.0-windows-x64-setup.exe) for Windows 10 22H2 or Windows 11 on x64. The installer includes Python, Qt and the local image recognition dependencies. Phone connectivity also requires [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) and [FFmpeg](https://ffmpeg.org/download.html#build-windows).
+Download [tt-tool-1.1.1-windows-x64-setup.exe](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.1/tt-tool-1.1.1-windows-x64-setup.exe) for Windows 10 22H2 or Windows 11 on x64. The installer includes Python, Qt and the local image recognition dependencies. Phone connectivity also requires [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) and [FFmpeg](https://ffmpeg.org/download.html#build-windows).
 
 ## Install and open tt tool
 
@@ -33,10 +33,10 @@ Settings, calibration and local diagnostic logs remain in `%LOCALAPPDATA%\tt-too
 
 ## Verify a download
 
-Setup identifies **71** as the publisher. The installer has no Authenticode signature, so Windows may display **Unknown publisher**. For a manual download, compare its SHA-256 hash with the [checksum manifest in the same GitHub release](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.0/SHA256SUMS.txt).
+Setup identifies **71** as the publisher. The installer has no Authenticode signature, so Windows may display **Unknown publisher**. For a manual download, compare its SHA-256 hash with the [checksum manifest in the same GitHub release](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.1/SHA256SUMS.txt).
 
 ```powershell
-Get-FileHash .\tt-tool-1.1.0-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\tt-tool-1.1.1-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 ## Build and verify an installer

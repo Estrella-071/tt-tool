@@ -13,6 +13,211 @@ FIXTURES = Path(__file__).parent / 'assets' / 'ruins'
 
 
 class RuinsTests(unittest.TestCase):
+    def test_transient_opencv_failure_keeps_session_and_recovers_on_new_frame(self):
+        from fisher.ruins_runtime import RuinsRunner
+        from fisher.adb import Frame
+        from adb_app import PHONE_DEFAULTS
+
+        class Capture:
+            def __init__(self):
+                self.width, self.height = 360, 800
+                self.latest = None
+                self.available = threading.Event()
+                self.thread = Mock()
+            def snapshot(self):
+                self.available.clear()
+                return self.latest, None
+            def publish(self, seq):
+                now = time.perf_counter()
+                self.latest = Frame(np.zeros((800, 360, 3), np.uint8), now, now, .01, seq)
+                self.available.set()
+            def fps(self, now): return 60.
+            def close(self): pass
+
+        class Detector:
+            calls = 0
+            def __init__(self, **kwargs):
+                self.viewport = (0., 1.)
+                self.geometry = Mock(offset=(0., 0.), ready=False)
+            def detect(self, image):
+                Detector.calls += 1
+                if Detector.calls == 1:
+                    raise SystemError('connectedComponentsWithStats failed')
+                return RuinsObservation('ADVANCE')
+
+        with patch('fisher.phone_runtime.Adb'), patch('fisher.ruins_runtime.RuinsDetector', Detector):
+            runner = RuinsRunner('adb', 'test', dict(PHONE_DEFAULTS, layout_mode='manual'), (800, 360))
+            runner.capture = Capture()
+            runner.foreground_ready = lambda now: True
+            runner.active.set()
+            runner.session_started.set()
+            runner.capture.publish(1)
+            thread = threading.Thread(target=runner._run, daemon=True)
+            thread.start()
+            try:
+                deadline = time.monotonic() + 3
+                while Detector.calls < 1 and time.monotonic() < deadline: time.sleep(.01)
+                self.assertEqual(Detector.calls, 1)
+                self.assertTrue(runner.active.is_set())
+                self.assertTrue(thread.is_alive())
+                self.assertIsNone(runner.controller.candidate)
+                runner.capture.publish(2)
+                deadline = time.monotonic() + 3
+                while Detector.calls < 2 and time.monotonic() < deadline: time.sleep(.01)
+                self.assertEqual(Detector.calls, 2)
+                self.assertTrue(runner.active.is_set())
+                self.assertEqual(runner.controller.candidate[0], 'ADVANCE')
+                runner.adb.tap.assert_not_called()
+            finally:
+                runner.stop.set()
+                runner.capture.available.set()
+                thread.join(3)
+            self.assertFalse(thread.is_alive())
+
+    def test_lobby_reward_uses_confirmed_entrance_and_rechecks_latest_frame(self):
+        from fisher.ruins_chest import lobby_reward_target
+        from fisher.ruins_runtime import RuinsRunner
+        from fisher.adb import Frame
+        from adb_app import PHONE_DEFAULTS
+        image = self.image('lobby_reward')
+        obs = RuinsDetector().detect(image)
+        self.assertEqual(obs.state, 'LOBBY_REWARD')
+        self.assertAlmostEqual(obs.target[1], .912, delta=.02)
+        for name in ('exchange_guard', 'lobby', 'advance', 'reward', 'claim', 'chest_batch', 'card_reward'):
+            self.assertIsNone(lobby_reward_target(self.image(name)), name)
+        for rows, cols in ((slice(650, 710), slice(90, 165)),
+                           (slice(660, 710), slice(165, 265)),
+                           (slice(700, 765), slice(0, 360))):
+            damaged = image.copy()
+            damaged[rows, cols] = 0
+            self.assertIsNone(lobby_reward_target(damaged))
+        with patch('fisher.phone_runtime.Adb'):
+            runner = RuinsRunner('adb', 'test', dict(PHONE_DEFAULTS, humanize=False), (2670, 1200))
+        runner.observe_only = False
+        runner.active.set()
+        runner.foreground_ok = True
+        now = time.perf_counter()
+        runner.foreground_at = now
+        frame = Frame(image, now, now, .01, 1)
+        runner.capture.latest = Frame(self.image('exchange_guard'), now, now, .01, 2)
+        self.assertEqual(runner._ruins_tap(RuinsController(), 'LOBBY_REWARD', frame,
+                                          (0, 0, 360, 800), target=obs.target), 'not_sent')
+        runner.adb.tap.assert_not_called()
+        runner.capture.latest = frame
+        self.assertEqual(runner._ruins_tap(RuinsController(), 'LOBBY_REWARD', frame,
+                                          (0, 0, 360, 800), target=obs.target), 'sent')
+
+    def test_claim_button_connected_to_green_background(self):
+        image = self.image('claim').copy()
+        # The underlying advance button can join the claim button's green
+        # component and make it taller than a single button.
+        cv2.rectangle(image, (160, 680), (200, 735), (0, 200, 0), -1)
+        self.assertEqual(RuinsDetector().detect(image).state, 'CLAIM')
+
+    def test_new_lobby_and_reward_do_not_inherit_previous_retry(self):
+        for first, intermediate in (('LOBBY', 'CLAIM'), ('REWARD', 'ADVANCE')):
+            with self.subTest(first=first):
+                controller = RuinsController()
+                controller.commit(first, 1.)
+                controller.observe(RuinsObservation(intermediate), 1.1)
+                controller.observe(RuinsObservation('UNKNOWN'), 1.2)
+                for now in (1.3, 1.4, 1.5):
+                    self.assertIsNone(controller.observe(RuinsObservation(first), now))
+                for now in (2., 2.1, 2.2):
+                    controller.observe(RuinsObservation(intermediate), now)
+                controller.observe(RuinsObservation(first), 2.3)
+                controller.observe(RuinsObservation(first), 2.4)
+                self.assertEqual(controller.observe(RuinsObservation(first), 2.5), first)
+
+    def test_card_reward_requires_card_frames_and_safe_collect_button(self):
+        from fisher.ruins_chest import card_reward_target
+        image = cv2.imread(str(FIXTURES/'card_reward.png'))
+        for width, height in ((360, 800), (720, 1600), (1200, 2670)):
+            sample = cv2.resize(image, (width, height), interpolation=cv2.INTER_LINEAR)
+            obs = RuinsDetector().detect(sample)
+            self.assertEqual(obs.state, 'CARD_REWARD')
+            self.assertAlmostEqual(obs.target[0], .5, delta=.02)
+            self.assertAlmostEqual(obs.target[1], .912, delta=.02)
+        for name in ('exchange_guard', 'lobby', 'advance', 'reward', 'boss90', 'claim', 'chest_batch'):
+            self.assertIsNone(card_reward_target(self.image(name)), name)
+        for bounds in ((slice(303, 450), slice(46, 55)),
+                       (slice(303, 450), slice(205, 214)),
+                       (slice(700, 765), slice(0, 360))):
+            damaged = image.copy()
+            damaged[bounds] = 0
+            self.assertIsNone(card_reward_target(damaged))
+        controller = RuinsController()
+        obs = RuinsDetector().detect(image)
+        self.assertIsNone(controller.observe(obs, 1.))
+        self.assertIsNone(controller.observe(obs, 1.1))
+        self.assertEqual(controller.observe(obs, 1.2), 'CARD_REWARD')
+        controller.commit('CARD_REWARD', 1.2)
+        self.assertIsNone(controller.observe(obs, 2.))
+
+    def test_card_reward_checks_latest_frame_before_tapping(self):
+        from fisher.ruins_runtime import RuinsRunner
+        from fisher.adb import Frame
+        from adb_app import PHONE_DEFAULTS
+        image = self.image('card_reward')
+        store = self.image('exchange_guard')
+        with patch('fisher.phone_runtime.Adb'):
+            runner = RuinsRunner('adb', 'test', dict(PHONE_DEFAULTS, humanize=False), (2670, 1200))
+        runner.observe_only = False
+        runner.active.set()
+        runner.foreground_ok = True
+        now = time.perf_counter()
+        runner.foreground_at = now
+        frame = Frame(image, now, now, .01, 1)
+        runner.capture.latest = Frame(store, now, now, .01, 2)
+        controller = RuinsController()
+        self.assertEqual(runner._ruins_tap(controller, 'CARD_REWARD', frame, (0, 0, 360, 800),
+                                            target=(.5, .9125)), 'not_sent')
+        runner.adb.tap.assert_not_called()
+        runner.capture.latest = frame
+        self.assertEqual(runner._ruins_tap(controller, 'CARD_REWARD', frame, (0, 0, 360, 800),
+                                            target=(.5, .9125)), 'sent')
+        runner.adb.tap.assert_called_once()
+
+    def test_three_card_reward_requires_all_frames_and_collect_button(self):
+        from fisher.ruins_chest import card_reward_target
+        image = self.image('card_reward_three')
+        for width, height in ((360, 800), (720, 1600), (1200, 2670)):
+            sample = cv2.resize(image, (width, height), interpolation=cv2.INTER_LINEAR)
+            obs = RuinsDetector().detect(sample)
+            self.assertEqual(obs.state, 'CARD_REWARD')
+            self.assertAlmostEqual(obs.target[0], .5, delta=.02)
+            self.assertAlmostEqual(obs.target[1], .912, delta=.02)
+        for x in (14, 106, 129, 221, 244, 336):
+            damaged = image.copy()
+            damaged[303:450, x:x+9] = 0
+            self.assertIsNone(card_reward_target(damaged), x)
+        damaged = image.copy()
+        damaged[700:765] = 0
+        self.assertIsNone(card_reward_target(damaged))
+
+    def test_exchange_store_blocks_recognition_and_pending_action(self):
+        from fisher.ruins_geometry import is_exchange_screen
+        from fisher.ruins_runtime import RuinsRunner
+        from fisher.adb import Frame
+        from adb_app import PHONE_DEFAULTS
+        store = cv2.imread(str(FIXTURES/'exchange_guard.png'))
+        self.assertTrue(is_exchange_screen(store))
+        self.assertEqual(RuinsDetector().detect(store).state, 'UNKNOWN')
+        for name in ('lobby', 'advance', 'reward', 'boss90', 'claim', 'chest_batch'):
+            self.assertFalse(is_exchange_screen(self.image(name)), name)
+        with patch('fisher.phone_runtime.Adb'):
+            runner = RuinsRunner('adb', 'test', dict(PHONE_DEFAULTS, humanize=False), (2670, 1200))
+        runner.observe_only = False
+        runner.active.set()
+        runner.foreground_ok = True
+        now = time.perf_counter()
+        runner.foreground_at = now
+        old = Frame(self.image('reward'), now, now, .01, 1)
+        current = Frame(store, now, now, .01, 2)
+        runner.capture.latest = current
+        self.assertEqual(runner._ruins_tap(RuinsController(), 'REWARD', old, (0, 0, 360, 800)), 'not_sent')
+        runner.adb.tap.assert_not_called()
+
     @classmethod
     def setUpClass(cls):
         cls.detector = RuinsDetector()
@@ -100,8 +305,8 @@ class RuinsTests(unittest.TestCase):
         self.assertIsNone(controller.observe(obs,10));self.assertIsNone(controller.observe(obs,10.1))
         self.assertEqual(controller.observe(obs,10.2),'ADVANCE')
         controller.commit('ADVANCE',10.2)
-        for t in (10.5,10.8,11.4,13.,15.1):self.assertIsNone(controller.observe(obs,t))
-        self.assertEqual(controller.observe(obs,15.3),'ADVANCE')
+        for t in (10.5,10.8,11.3):self.assertIsNone(controller.observe(obs,t))
+        self.assertEqual(controller.observe(obs,11.5),'ADVANCE')
 
     def test_chest_batch_and_confirmation_are_single_spaced_actions(self):
         detector = RuinsDetector(adaptive=False)
@@ -168,6 +373,7 @@ class RuinsTests(unittest.TestCase):
         runner.observe_only = False; runner.active.set(); runner.foreground_ok = True
         now = time.perf_counter(); runner.foreground_at = now
         frame = Frame(np.zeros((800,360,3), dtype=np.uint8), now, now, .02, 1)
+        runner.capture.latest = frame
         runner._ruins_tap(RuinsController(), 'CHEST', frame, (0,0,360,800),
                           offset=(.1,.1), viewport=(.1,.8), target=(.53,.91))
         x, y = runner.adb.tap.call_args.args
@@ -531,6 +737,7 @@ class RuinsTests(unittest.TestCase):
         runner.observe_only=False;runner.active.set();runner.foreground_ok=True
         now=time.perf_counter();runner.foreground_at=now
         frame=Frame(np.zeros((800,360,3),dtype=np.uint8),now,now,.02,1)
+        runner.capture.latest=frame
         runner.commands.put(('reconfigure',dict(cfg)))
         runner._ruins_tap(RuinsController(),'ADVANCE',frame,(0,0,360,800),offset=(.1,.1),viewport=(.1,.8))
         runner.adb.tap.assert_not_called()
@@ -549,6 +756,7 @@ class RuinsTests(unittest.TestCase):
         runner.observe_only=False;runner.active.set();runner.foreground_ok=True
         now=time.perf_counter();runner.foreground_at=now
         frame=Frame(np.zeros((800,360,3),dtype=np.uint8),now,now,.02,1)
+        runner.capture.latest=frame
         runner._ruins_tap(RuinsController(),'ERROR',frame,(0,0,360,800),
                           offset=(.1,.1),viewport=(.1,.8),target=(.5,.643))
         x,y=runner.adb.tap.call_args.args
@@ -562,7 +770,8 @@ class RuinsTests(unittest.TestCase):
         obs=RuinsObservation('ADVANCE')
         c.observe(obs,1.);c.observe(obs,1.1)
         self.assertEqual(c.observe(obs,1.2),'ADVANCE');c.commit('ADVANCE',1.2)
-        for t in (1.4,1.6,2.,3.,5.9):self.assertIsNone(c.observe(obs,t))
+        for t in (1.4,1.6,2.,2.3):self.assertIsNone(c.observe(obs,t))
+        self.assertEqual(c.observe(obs,2.5),'ADVANCE')
         self.assertEqual(c.observe(obs,6.3),'ADVANCE')
 
     def test_reset_calibration_discards_profile_on_control_thread(self):
@@ -648,6 +857,7 @@ class RuinsTests(unittest.TestCase):
         runner.observe_only=False;runner.active.set();runner.foreground_ok=True
         now=time.perf_counter();runner.foreground_at=now
         frame=Frame(np.zeros((800,360,3),dtype=np.uint8),now,now,.02,1)
+        runner.capture.latest=frame
         runner._ruins_tap(RuinsController(), 'ADVANCE', frame, (0,0,360,800), offset=(.05,.03))
         x,y=runner.adb.tap.call_args.args
         self.assertAlmostEqual(x,.48*1200,places=3)
@@ -663,6 +873,7 @@ class RuinsTests(unittest.TestCase):
         runner.observe_only=False;runner.active.set();runner.foreground_ok=True
         now=time.perf_counter();runner.foreground_at=now
         frame=Frame(np.zeros((800,360,3),dtype=np.uint8),now,now,.02,1)
+        runner.capture.latest=frame
         runner._ruins_tap(RuinsController(),'FIGHT',frame,(0,0,360,800),viewport=(.1,.9))
         x,y=runner.adb.tap.call_args.args
         self.assertAlmostEqual(x,(.1+.9*.73)*1200,places=3)
@@ -774,6 +985,7 @@ class RuinsTests(unittest.TestCase):
         runner.observe_only=False;runner.active.set();runner.foreground_ok=True
         now=time.perf_counter();runner.foreground_at=now
         frame=Frame(np.zeros((800,360,3),dtype=np.uint8),now,now,.02,1)
+        runner.capture.latest=frame
         ctrl=RuinsController()
         runner.foreground_ok=False;runner._ruins_tap(ctrl,'FIGHT',frame,(0,0,360,800))
         runner.adb.tap.assert_not_called()

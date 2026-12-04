@@ -8,6 +8,10 @@ from .config import DEFAULTS, ROOT, validate_config
 from .templates import TEMPLATE_DEFINITIONS
 
 PUBLIC_FILES = (
+    "tests/assets/ruins/lobby_reward.png",
+    "tests/assets/ruins/card_reward_three.png",
+    "tests/assets/ruins/exchange_guard.png",
+    "tests/assets/ruins/card_reward.png",
     "fisher/formations_data.py", "fisher/formations_vision.py",
     "fisher/formations_controller.py", "fisher/formations_runtime.py",
     "fisher/formations_widgets.py",
@@ -74,7 +78,7 @@ PUBLIC_FILES = (
     for name in ('auto_off', 'battle', 'begin', 'boss_prep', 'chapter26_final', 'chapter27_prep',
                  'clear', 'home', 'loss', 'map',
                  'map_retry', 'native_map', 'one', 'prep', 'progress_reward', 'rarity_cards', 'scroll',
-                 'shellshy_placed', 'stage55', 'stage71_fresh', 'stage71_stream', 'water', 'win')
+                 'shellshy_placed', 'stage55', 'stage71_fresh', 'stage71_stream', 'underfilled', 'water', 'win')
 )
 
 

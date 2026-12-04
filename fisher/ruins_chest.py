@@ -4,6 +4,61 @@ import cv2
 import numpy as np
 
 
+def lobby_reward_target(image):
+    """Locate the reward confirmation over the dimmed expedition entrance."""
+    if image is None or image.shape != (800, 360, 3) or image.dtype != np.uint8:
+        return None
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    if np.mean(hsv[80:200, :80, 2] < 100) < .75:
+        return None
+    helmet = hsv[650:710, 90:165]
+    blue = cv2.inRange(helmet, (85, 45, 15), (130, 255, 150))
+    orange = cv2.inRange(hsv[660:710, 165:265], (5, 70, 40), (35, 255, 150))
+    glow = cv2.inRange(hsv[130:550, 50:310], (85, 50, 100), (135, 255, 255))
+    if (np.mean(blue > 0) < .16 or np.mean(orange > 0) < .28
+            or np.mean(glow > 0) < .03):
+        return None
+    green = cv2.inRange(hsv[700:765], (35, 100, 120), (90, 255, 255))
+    green = cv2.morphologyEx(green, cv2.MORPH_CLOSE, np.ones((3, 7), np.uint8))
+    _, _, stats, _ = cv2.connectedComponentsWithStats(green)
+    matches = []
+    for x, y, width, height, area in stats[1:]:
+        if (width >= 300 and 25 <= height <= 60 and 170 <= x+width/2 <= 190
+                and area >= .65*width*height):
+            matches.append(((x+width/2)/360., (700+y+height/2)/800.))
+    return matches[0] if len(matches) == 1 else None
+
+
+def card_reward_target(image):
+    """Recognize two or three reward cards and their wide collect button."""
+    if image is None or image.shape != (800, 360, 3) or image.dtype != np.uint8:
+        return None
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    if np.mean(hsv[80:200, :80, 2] < 100) < .75:
+        return None
+    white = cv2.inRange(hsv, (0, 0, 185), (180, 80, 255)) > 0
+    # Require every card's vertical sides and lower frame. The three-card
+    # layout uses different positions from the two-card layout.
+    layouts = (
+        ((46, 140, 205, 300), (45, 205), 105),
+        ((14, 106, 129, 221, 244, 336), (14, 129, 244), 100),
+    )
+    if not any(all(white[303:450, x:x+9].mean() >= .45 for x in sides)
+               and all(white[443:453, x:x+width].mean() >= .35 for x in bottoms)
+               for sides, bottoms, width in layouts):
+        return None
+    region = hsv[700:765, :]
+    green = cv2.inRange(region, (35, 100, 120), (90, 255, 255))
+    green = cv2.morphologyEx(green, cv2.MORPH_CLOSE, np.ones((3, 7), np.uint8))
+    _, _, stats, _ = cv2.connectedComponentsWithStats(green)
+    matches = []
+    for x, y, width, height, area in stats[1:]:
+        if (width >= 300 and 25 <= height <= 60 and 170 <= x+width/2 <= 190
+                and area >= .65*width*height):
+            matches.append(((x+width/2)/360., (700+y+height/2)/800.))
+    return matches[0] if len(matches) == 1 else None
+
+
 def chest_button_target(image):
     """Return the normalized action center in a 360x800 reference frame.
 
