@@ -2,7 +2,7 @@
 
 [English](INSTALLER.md) · [繁體中文](INSTALLER.zh-TW.md) · [日本語](INSTALLER.ja.md) · [한국어](INSTALLER.ko.md)
 
-[tt-tool-1.1.1-windows-x64-setup.exe をダウンロード](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.1/tt-tool-1.1.1-windows-x64-setup.exe)します。対応環境は Windows 10 22H2 または Windows 11 の x64 です。インストーラーには Python、Qt、ローカル画像認識の依存パッケージが含まれます。スマートフォン接続には [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) と [FFmpeg](https://ffmpeg.org/download.html#build-windows) も必要です。
+[tt-tool-1.1.2-windows-x64-setup.exe をダウンロード](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.2/tt-tool-1.1.2-windows-x64-setup.exe)します。対応環境は Windows 10 22H2 または Windows 11 の x64 です。インストーラーには Python、Qt、ローカル画像認識の依存パッケージが含まれます。スマートフォン接続には [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) と [FFmpeg](https://ffmpeg.org/download.html#build-windows) も必要です。
 
 ## インストールと起動
 
@@ -33,10 +33,10 @@ tt tool はユーザーの `Path` から `adb.exe` と `ffmpeg.exe` を探しま
 
 ## ダウンロードの検証
 
-インストール情報の発行元は **71** です。インストーラーには Authenticode 署名がないため、Windows では **不明な発行元** と表示される場合があります。手動ダウンロード時は SHA-256 を[同じ GitHub リリースのチェックサム](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.1/SHA256SUMS.txt)と比較できます。
+インストール情報の発行元は **71** です。インストーラーには Authenticode 署名がないため、Windows では **不明な発行元** と表示される場合があります。手動ダウンロード時は SHA-256 を[同じ GitHub リリースのチェックサム](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.2/SHA256SUMS.txt)と比較できます。
 
 ```powershell
-Get-FileHash .\tt-tool-1.1.1-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\tt-tool-1.1.2-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 ## インストーラーのビルドと検証

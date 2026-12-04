@@ -987,12 +987,39 @@ class ControllerTests(unittest.TestCase):
         action = self.stable(observation(state="LOSS"))
         self.assertEqual(action.name, "retry")
         self.commit(action)
+        self.assertIsNone(self.stable(observation(state='PREP', count=15)))
         for state in ('MAP', 'HOME', 'PREP'):
             with self.subTest(state=state):
                 self.assertIsNone(self.stable(observation(state=state, count=15)))
                 self.assertIsNone(self.controller.observe(
                     observation(state=state, count=15), self.now + 60))
                 self.assertTrue(self.controller.manual_intervention)
+
+    def test_retry_map_rechecks_stage_before_selecting_different_guide(self):
+        guide = Guide()
+        old_board = SimpleNamespace(cells=((0, 0, 'fish'),))
+        guide.get = lambda chapter, stage: old_board if stage == 45 else guide.formation
+        self.controller = FormationsController(guide, self.settings)
+        self.controller.stage = self.controller.guide_attempted_stage = (26, 45)
+        self.commit(self.stable(observation(state='LOSS', stage=(26, 45))))
+        self.assertTrue(self.controller.manual_intervention)
+        enter = self.stable(observation(state='MAP', stage=None))
+        self.assertEqual(enter.name, 'map_start')
+        self.commit(enter)
+        self.assertIsNone(self.stable(observation(state='MAP', stage=None)))
+        self.assertEqual(self.controller.pending.name, 'map_start')
+        action = self.stable(observation(stage=(26, 46), count=15))
+        self.assertEqual(action.name, 'clear')
+        self.assertFalse(self.controller.manual_intervention)
+
+    def test_retry_map_same_guide_still_waits_for_manual_adjustment(self):
+        self.controller.stage = self.controller.guide_attempted_stage = (26, 45)
+        self.commit(self.stable(observation(state='LOSS', stage=(26, 45))))
+        enter = self.stable(observation(state='MAP', stage=None))
+        self.assertEqual(enter.name, 'map_start')
+        self.commit(enter)
+        self.assertIsNone(self.stable(observation(stage=(26, 45), count=15)))
+        self.assertTrue(self.controller.manual_intervention)
 
     def test_win_counts_once_and_next_stage_rebuilds(self):
         self.controller.stage = self.controller.battle_stage = (26, 45)
@@ -1110,6 +1137,29 @@ class ControllerTests(unittest.TestCase):
         self.assertIsNone(self.stable(observation(count=15)))
         self.assertIsNone(self.stable(observation(state='BATTLE', stage=(26, 45))))
         self.assertFalse(self.controller.manual_intervention)
+
+    def test_manual_battle_with_unreadable_stage_resumes_only_after_victory(self):
+        self.controller.guide_attempted_stage = (26, 45)
+        self.controller.stage = self.controller.battle_stage = (26, 45)
+        self.commit(self.stable(observation(state='LOSS')))
+        self.assertIsNone(self.stable(observation(count=15)))
+        self.assertTrue(self.controller.manual_intervention)
+        self.assertIsNone(self.stable(observation(state='BATTLE', stage=None)))
+        self.assertTrue(self.controller.manual_intervention)
+        action = self.stable(observation(state='WIN', stage=None))
+        self.assertEqual(action.name, 'continue')
+        self.assertFalse(self.controller.manual_intervention)
+        self.assertEqual(self.controller.completed, 1)
+
+    def test_unreadable_manual_battle_cannot_resume_after_leaving_board(self):
+        self.controller.guide_attempted_stage = (26, 45)
+        self.controller.stage = self.controller.battle_stage = (26, 45)
+        self.commit(self.stable(observation(state='LOSS')))
+        self.assertIsNone(self.stable(observation(count=15)))
+        self.assertIsNone(self.stable(observation(state='BATTLE', stage=None)))
+        self.assertIsNone(self.stable(observation(state='MAP', stage=None)))
+        self.assertIsNone(self.stable(observation(state='WIN', stage=None)))
+        self.assertTrue(self.controller.manual_intervention)
 
     def test_failed_manual_attempt_does_not_auto_replace_it_with_another_guide(self):
         self.controller.guide_attempted_stage = (26, 44)

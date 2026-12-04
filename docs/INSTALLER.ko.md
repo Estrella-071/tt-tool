@@ -2,7 +2,7 @@
 
 [English](INSTALLER.md) · [繁體中文](INSTALLER.zh-TW.md) · [日本語](INSTALLER.ja.md) · [한국어](INSTALLER.ko.md)
 
-[tt-tool-1.1.1-windows-x64-setup.exe 다운로드](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.1/tt-tool-1.1.1-windows-x64-setup.exe). Windows 10 22H2 또는 Windows 11 x64에서 사용할 수 있습니다. 설치 프로그램에는 Python, Qt와 로컬 이미지 인식 패키지가 포함됩니다. 휴대전화 연결에는 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)와 [FFmpeg](https://ffmpeg.org/download.html#build-windows)가 필요합니다.
+[tt-tool-1.1.2-windows-x64-setup.exe 다운로드](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.2/tt-tool-1.1.2-windows-x64-setup.exe). Windows 10 22H2 또는 Windows 11 x64에서 사용할 수 있습니다. 설치 프로그램에는 Python, Qt와 로컬 이미지 인식 패키지가 포함됩니다. 휴대전화 연결에는 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)와 [FFmpeg](https://ffmpeg.org/download.html#build-windows)가 필요합니다.
 
 ## 설치와 실행
 
@@ -33,10 +33,10 @@ tt tool은 사용자 `Path`에서 `adb.exe`와 `ffmpeg.exe`를 찾습니다. 기
 
 ## 다운로드 검증
 
-설치 정보의 게시자는 **71**입니다. 설치 프로그램에 Authenticode 서명이 없으므로 Windows에서 **알 수 없는 게시자**로 표시될 수 있습니다. 직접 다운로드한 파일의 SHA-256을 [같은 GitHub 릴리스의 체크섬](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.1/SHA256SUMS.txt)과 비교할 수 있습니다.
+설치 정보의 게시자는 **71**입니다. 설치 프로그램에 Authenticode 서명이 없으므로 Windows에서 **알 수 없는 게시자**로 표시될 수 있습니다. 직접 다운로드한 파일의 SHA-256을 [같은 GitHub 릴리스의 체크섬](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.2/SHA256SUMS.txt)과 비교할 수 있습니다.
 
 ```powershell
-Get-FileHash .\tt-tool-1.1.1-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash .\tt-tool-1.1.2-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 ## 설치 프로그램 빌드 및 검증

@@ -74,6 +74,7 @@ class FormationsController:
         self.manual_intervention = False
         self.manual_stage = None
         self.manual_board_seen = False
+        self.manual_unread_battle = False
         self.manual_attempt_stage = None
         self._manual_retry_sent = False
         self._manual_failure_counted = False
@@ -498,6 +499,36 @@ class FormationsController:
                      and self._plausible_stage(current))
         if self.manual_intervention and obs.state in ('HOME', 'MAP'):
             self.manual_board_seen = False
+            self.manual_unread_battle = False
+        if (self.manual_intervention and self.manual_board_seen and obs.state == 'BATTLE'
+                and current is None):
+            # The battle screen is present, but its stage cannot be read. Do
+            # not resume yet; a confirmed victory can complete this attempt.
+            self.manual_unread_battle = True
+            return None
+        if (self.manual_intervention and self.manual_unread_battle
+                and self.manual_board_seen and obs.state == 'WIN'):
+            self._record_manual_progress(self.manual_stage)
+            self._count_manual_failure(self.manual_stage)
+            self.manual_intervention = self.failure_recovery = False
+            self.manual_board_seen = self.manual_unread_battle = False
+            self.battle_stage = self.manual_stage
+            self.manual_stage = None
+            self.pending = None
+            self.started += 1
+            self.completed += 1
+            self.result_seen = True
+            return self._tap(obs, 'continue', '前往下一關')
+        # A retry can return to the map rather than directly to preparation.
+        # Follow it only while the retry is still pending; after a manual board
+        # has been shown, later navigation belongs to the user.
+        if (self.manual_intervention and obs.state == 'MAP'
+                and self.pending is not None and self.pending.name == 'retry'
+                and now-self.pending_at <= 8.):
+            return self._tap(obs, 'map_start', '進入主線佈陣')
+        if (self.manual_intervention and obs.state == 'MAP'
+                and self.pending is not None and self.pending.name == 'map_start'):
+            return self._wait_navigation(now)
         if obs.state == 'PREP' and not confirmed and not self.manual_intervention:
             if self.stage_missing_at is None:
                 self.stage_missing_at = now
@@ -513,6 +544,7 @@ class FormationsController:
             self.manual_intervention = False
             self.manual_stage = None
             self.manual_board_seen = False
+            self.manual_unread_battle = False
             self.manual_attempt_stage = current
             self._manual_retry_sent = False
             self._manual_failure_counted = False
@@ -527,6 +559,21 @@ class FormationsController:
             return None
         if obs.state == 'PREP' and confirmed:
             if self.manual_intervention and self.manual_stage is not None and current != self.manual_stage:
+                # Reconcile a result-screen OCR mistake only during the tool's
+                # own retry/navigation, never after manual preparation began.
+                if (not self.manual_board_seen and self.pending is not None
+                        and self.pending.name in ('retry', 'map_start')
+                        and now-self.pending_at <= 8.
+                        and self.guide.get(*current) is not None
+                        and not self._has_attempted_guide(current)
+                        and self.manual_attempt_stage != current):
+                    self.manual_intervention = False
+                    self.failure_recovery = False
+                    self.manual_stage = None
+                    self.battle_stage = None
+                    self.battle_seen = self.result_seen = False
+                    self.pending = None
+                    return None
                 return None
             self.manual_stage = current
             self.manual_board_seen = True
