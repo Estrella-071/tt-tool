@@ -18,6 +18,7 @@ PUBLIC_FILES = (
     "tests/test_formations_data.py", "tests/test_formations_vision.py",
     "tests/test_formations_controller.py", "tests/test_formations_runtime.py",
     "tests/assets/formations/zapooch_placed.png",
+    "tests/assets/formations/rizzler-card.png",
     "tools/import_formations.py",
     "fisher/gestures.py", "fisher/gesture_transport.py",
     "assets/gestures/input-bridge.dex", "assets/gestures/manifest.json", "assets/gestures/README.md",
@@ -71,7 +72,7 @@ PUBLIC_FILES = (
     for view in ("main", "settings", "formations", "formations-settings")
 ) + tuple(f"assets/templates/{name}.png" for name in TEMPLATE_DEFINITIONS) + tuple(f"tests/assets/ruins/{name}.png" for name in ("lobby", "lobby_multiplier_stream", "advance", "reward", "boss90", "boss45", "boss80", "boss80_stream", "boss80_bonus_stream", "boss90_bonus_stream", "boss70_bonus_stream", "boss55_bonus_stream", "boss55_bonus8_stream", "boss30_bonus_stream", "boss25_bonus8_stream", "boss25_bonus5_stuck", "boss20_stream", "boss20_bonus8_stream", "boss50_red", "milestone", "claim", "victory", "battle_win", "battle_loss", "chest_batch", "chest_confirm", "chest_split")) + tuple(
     source.relative_to(ROOT).as_posix()
-    for pattern in ('guide.json', 'README.md', 'units/**/*.png', 'ui/**/*.png')
+    for pattern in ('guide.json', 'taptap-35.json', 'README.md', 'units/**/*.png', 'ui/**/*.png')
     for source in sorted((ROOT / 'assets' / 'formations').glob(pattern))
 ) + tuple(
     f'tests/assets/formations/{name}.jpg'

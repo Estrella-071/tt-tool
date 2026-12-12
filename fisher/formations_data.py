@@ -83,10 +83,41 @@ class FormationGuide:
                     raise ValueError('Duplicate formation stage coverage')
                 self._stages[key] = formation
         self.formations = tuple(self.formations)
+        self._alternatives = {}
+        alternative_path = path.parent / 'taptap-35.json'
+        if path.name == 'guide.json' and alternative_path.exists():
+            alternatives = json.loads(alternative_path.read_text(encoding='utf-8'))
+            if alternatives.get('schema') != 1:
+                raise ValueError('Unsupported alternate formation schema')
+            for record in alternatives['formations']:
+                forms = tuple(tuple(cell) for cell in record['cells'])
+                cells = tuple((row, column, self.family_for(form)) for row, column, form in forms)
+                stages = tuple(record['stages'])
+                if (not stages or len(set(stages)) != len(stages)
+                        or any(not isinstance(stage, int) or isinstance(stage, bool)
+                               or not 1 <= stage <= 80 for stage in stages)
+                        or not forms or len(forms) > 15
+                        or len({cell[:2] for cell in cells}) != len(cells)
+                        or len({cell[2] for cell in cells}) != len(cells)
+                        or any(not 0 <= row < 5 or not 0 <= column < 5
+                               for row, column, _ in cells)):
+                    raise ValueError('Invalid alternate formation')
+                formation = Formation(record['chapter'], min(stages), max(stages), stages,
+                                      cells, forms, record.get('level'), record['source_id'],
+                                      record['url'], record.get('notes', ''))
+                for stage in stages:
+                    key = (formation.chapter, stage)
+                    if key in self._alternatives:
+                        raise ValueError('Duplicate alternate formation stage')
+                    self._alternatives[key] = formation
 
     def get(self, chapter, stage):
         """Return the selected source for this exact stage, or None for a gap."""
         return self._stages.get((chapter, stage))
+
+    def get_alternative(self, chapter, stage):
+        """Return a separately sourced second attempt for this exact stage."""
+        return self._alternatives.get((chapter, stage))
 
     def family_for(self, form):
         """Treat every evolution and Glitter artwork as the same Tatari family."""
@@ -109,14 +140,14 @@ class FormationGuide:
         }
 
     def formation_details(self, chapter, stage, observed_forms=None,
-                          verified_placements=None, applied_stage=None):
+                          verified_placements=None, applied_stage=None, formation=None):
         """Compare a guide board with observed forms, keeping unseen units unknown.
 
         A lower observed tier describes a catalog difference, not a predicted
         loss. Placement records are supplied evidence; their currentness is the
         caller's responsibility and is separate from the guide's source board.
         """
-        formation = self.get(chapter, stage)
+        formation = formation if formation is not None else self.get(chapter, stage)
         observed_forms = observed_forms or {}
         verified_placements = verified_placements or {}
         grid = [[None for _ in range(5)] for _ in range(5)]

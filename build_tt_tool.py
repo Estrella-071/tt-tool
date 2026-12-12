@@ -63,7 +63,7 @@ def copy_payload(payload, cache):
         for source in (ROOT / folder).glob("*.png"):
             shutil.copyfile(source, target / source.name)
     formations = ROOT / 'assets' / 'formations'
-    for pattern in ('guide.json', 'README.md', 'units/**/*.png', 'ui/**/*.png'):
+    for pattern in ('guide.json', 'taptap-35.json', 'README.md', 'units/**/*.png', 'ui/**/*.png'):
         for source in formations.glob(pattern):
             if source.is_symlink() or not source.resolve().is_relative_to(formations.resolve()):
                 raise ValueError('Formation assets must remain inside assets/formations')

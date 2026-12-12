@@ -47,12 +47,31 @@ class FormationsRunner(PhoneRunner):
         stage = controller.confirmed_stage
         if stage is None:
             return None
-        details = guide.formation_details(
-            *stage, observed_forms=dict(controller.observed_forms),
-            verified_placements={family: dict(value) for family, value in controller.verified_placements.items()},
-            applied_stage=controller.verified_stage)
-        details['verification_current'] = controller.verification_current
-        details['waiting_for_manual'] = getattr(controller, 'manual_intervention', False)
+        using_alternative = (getattr(controller, 'using_alternative', False)
+                             and controller.stage == stage)
+        def describe(formation):
+            active = (controller.formation is None or
+                      (formation is not None and controller.stage == stage
+                       and set(formation.cells) == set(controller.formation.cells)))
+            details = guide.formation_details(
+                *stage, observed_forms=dict(controller.observed_forms),
+                verified_placements=({family: dict(value) for family, value in controller.verified_placements.items()}
+                                     if active else {}),
+                applied_stage=controller.verified_stage, formation=formation)
+            details['verification_current'] = controller.verification_current and active
+            details['waiting_for_manual'] = getattr(controller, 'manual_intervention', False)
+            return details
+
+        primary = guide.get(*stage)
+        alternative = guide.get_alternative(*stage)
+        details = describe(alternative if using_alternative and alternative else primary)
+        if primary is not None and alternative is not None:
+            variants = [describe(primary), describe(alternative)]
+            failed = getattr(controller, 'formation_failed', lambda stage, formation: False)
+            for item, formation in zip(variants, (primary, alternative)):
+                item['failed'] = failed(stage, formation)
+            details['variants'] = variants
+            details['selected_variant'] = 1 if using_alternative else 0
         return details
 
     def preview_snapshot(self):
@@ -366,6 +385,8 @@ class FormationsRunner(PhoneRunner):
                         coverage_stage = confirmed_stage
                     current_details_key = (
                         confirmed_stage, tuple(sorted(controller.observed_forms.items())),
+                        getattr(controller, 'using_alternative', False),
+                        frozenset(getattr(controller, 'confirmed_failed_boards', ())),
                         tuple((family, value['row'], value['column'], value.get('form'))
                               for family, value in sorted(controller.verified_placements.items())),
                         controller.verified_stage, controller.verification_current,

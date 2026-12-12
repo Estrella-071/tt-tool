@@ -93,6 +93,8 @@ class FormationDetector:
                                                   (False, 'auto_off.png'))}
         self.check_template = read_image(self.assets / 'equipped_check.png',
                                          cv2.IMREAD_GRAYSCALE) > 0
+        roster_portrait = self.assets / 'rizzler_roster.png'
+        self.rizzler_roster = read_image(roster_portrait) if roster_portrait.exists() else None
         self.sift = cv2.SIFT_create(nfeatures=350, contrastThreshold=.025,
                                     edgeThreshold=12)
         self.placement_sift = cv2.SIFT_create(nfeatures=700, contrastThreshold=.025,
@@ -115,6 +117,20 @@ class FormationDetector:
                 reference = (unit, keypoints, descriptors)
                 self.references.append(reference)
                 self.references_by_element.setdefault(unit.get('element', '').lower(), []).append(reference)
+        rizzler = next((unit for unit in catalog
+                        if unit.get('form') == 'rizzler' and not unit.get('glitter')), None)
+        if rizzler is not None:
+            for name in ('paper', 'striped', 'glasses-orange', 'glasses-blue'):
+                path = self.assets / f'rizzler-{name}.png'
+                if not path.exists():
+                    continue
+                image = read_image(path, cv2.IMREAD_UNCHANGED)
+                gray = cv2.cvtColor(image[:, :, :3], cv2.COLOR_BGR2GRAY)
+                points, descriptors = self.sift.detectAndCompute(gray, image[:, :, 3])
+                if descriptors is not None and len(points) >= 4:
+                    reference = (rizzler, points, descriptors)
+                    self.references.append(reference)
+                    self.references_by_element.setdefault('rock', []).append(reference)
 
     def _anchor(self, image, name, threshold=.78):
         x1, y1, x2, y2 = self.ANCHORS[name]
@@ -252,6 +268,18 @@ class FormationDetector:
             return None, None, 0.
         candidates = {}
         element = self._card_element(crop)
+        if element == 'rock' and self.rizzler_roster is not None:
+            # The in-game roster uses a paper-bag portrait that differs from
+            # the character's normal catalog art. Ignore level and star areas.
+            card = cv2.resize(crop, (108, 129), interpolation=cv2.INTER_AREA)
+            portrait = card[28:96, 17:100]
+            score = float(cv2.matchTemplate(portrait, self.rizzler_roster,
+                                            cv2.TM_CCOEFF_NORMED)[0, 0])
+            if score >= .94:
+                result = 'ringtail', 'rizzler', min(.99, score)
+                self.card_cache.append((signature, result))
+                self.card_cache = self.card_cache[-100:]
+                return result
         references = self.references_by_element.get(element, self.references)
         for unit, reference_points, reference in references:
             pairs = self.matcher.knnMatch(reference, descriptors, k=2)

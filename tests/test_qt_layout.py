@@ -489,6 +489,26 @@ class QtLayoutTests(unittest.TestCase):
         self.assertEqual(board.cells[0][0].fill_color.name(), '#ebf8e8')
         self.assertEqual(board.cells[0][1].fill_color.name(), '#def5de')
 
+    def test_two_guide_boards_display_side_by_side_with_confirmed_failures(self):
+        self.w.switch_mode('formations')
+        primary = self.guide.formation_details(35, 44)
+        alternative = self.guide.formation_details(35, 44, formation=self.guide.get_alternative(35, 44))
+        primary['failed'] = True
+        alternative['failed'] = False
+        details = dict(primary, variants=[primary, alternative], selected_variant=0)
+        self.w.update_formation_details(details)
+        self.w.formation_info.click()
+        dialog = self.w.formation_dialog
+        self.assertEqual(len(dialog.headings), 2)
+        self.assertTrue(dialog.headings[0].failed)
+        self.assertFalse(dialog.headings[1].failed)
+        self.assertEqual(dialog.board.cells[1][1].data['family'], 'voltkit')
+        self.assertEqual(dialog.second_board.cells[1][0].data['family'], 'pyropup')
+        self.assertLess(dialog.board.mapTo(dialog, QtCore.QPoint()).x(),
+                        dialog.second_board.mapTo(dialog, QtCore.QPoint()).x())
+        self.w.update_formation_details(dict(details, verification_current=True))
+        self.assertEqual(dialog.second_board.cells[1][0].data['family'], 'pyropup')
+
     def test_guide_source_opens_current_localized_chapter_instead_of_submission_evidence(self):
         self.w.switch_mode('formations')
         details = self.formation_details()

@@ -24,6 +24,18 @@ class FormationVisionTests(unittest.TestCase):
     def image(self, name):
         return read_image(FIXTURES / (name+'.jpg'))
 
+    def test_paper_bag_rizzler_roster_portrait_is_recognized(self):
+        card = read_image(FIXTURES / 'rizzler-card.png')
+        family, form, confidence = self.detector._recognise_card(card)
+        self.assertEqual((family, form), ('ringtail', 'rizzler'))
+        self.assertGreaterEqual(confidence, .94)
+
+        # The other card portraits from a separate capture must not turn into
+        # this character merely because the rock element icon matches.
+        self.detector.card_cache.clear()
+        cards = self.detector._roster(self.image('prep'))
+        self.assertFalse(any(card.family == 'ringtail' for card in cards))
+
     def test_underfilled_prompt_requires_illustration_and_both_buttons(self):
         image = self.image('underfilled')
         for width, height in ((360, 800), (720, 1600), (1200, 2670)):

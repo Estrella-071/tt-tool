@@ -26,12 +26,25 @@ The five `ui/element_*.png` templates are cropped from the anonymous in-game
 roster fixture `tests/assets/formations/clear.jpg`. They identify a card's own
 element before matching its forms; ambiguous icons retain the full search.
 
+The `ui/rizzler-*.png` references represent Rizzler's paper-bag and goggles
+costumes as the same Tatari. Their source artwork is shown on
+[TataDex](https://tatadex.org/zh-hant/tatari/rizzler/). The
+`ui/rizzler_roster.png` template is cropped from an in-game roster card.
+
 The upstream formations repository has no LICENSE file at this revision.
 Guide data, source submissions and game artwork retain their respective
 owners' rights; they are not relicensed under tt tool's GPL license. Clash of
 Critters and its characters belong to their respective owners. These are
 unofficial fan reference materials, not an affiliation with or endorsement by
 Farlight.
+
+`taptap-35.json` contains second-attempt chapter 35 formations transcribed from
+the images and stage ranges in [this TapTap discussion](https://www.taptap.cn/moment/864173810570495864),
+shared by commenter D. The screenshots show the next stage after the submitted
+win; the stage ranges come from the comment captions. The alternate board is
+tried only after the primary guide has already failed and the tool has verified
+the stage, and a further failure waits for manual adjustment. The photographs
+are not bundled. Source contributions retain their respective owners' rights.
 
 To rebuild the snapshot from the same source data, run:
 

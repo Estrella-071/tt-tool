@@ -23,6 +23,19 @@ class FormationGuideTests(unittest.TestCase):
         self.assertIs(self.guide.get(26, 49), formation)
         self.assertIsNot(self.guide.get(26, 50), formation)
 
+    def test_taptap_alternatives_cover_chapter_35_with_exact_source_ranges(self):
+        boards = [self.guide.get_alternative(35, stage) for stage in range(1, 81)]
+        self.assertTrue(all(board is not None and len(board.cells) == 15 for board in boards))
+        self.assertIs(boards[40], boards[43])
+        self.assertIsNot(boards[43], boards[44])
+        self.assertIn((1, 0, 'pyropup'), boards[43].cells)
+        self.assertIn((1, 2, 'dolphie'), boards[43].cells)
+        self.assertIn((4, 1, 'zapuni'), boards[43].cells)
+        self.assertEqual(boards[43].url, 'https://www.taptap.cn/moment/864173810570495864')
+        self.assertIsNone(self.guide.get_alternative(34, 80))
+        self.assertIsNone(self.guide.get_alternative(36, 1))
+        self.assertNotEqual(set(boards[43].cells), set(self.guide.get(35, 44).cells))
+
     def test_missing_stages_are_not_inferred(self):
         for chapter, stage in ((1, 1), (4, 1), (76, 5), (77, 1)):
             self.assertIsNone(self.guide.get(chapter, stage))

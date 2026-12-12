@@ -70,6 +70,12 @@ class FormationsController:
         self.rebuild_attempts = {}
         self.failures = {}
         self.guide_attempted_stage = None
+        self.alternative_attempted_stage = None
+        self.alternative_pending_stage = None
+        self.using_alternative = False
+        self.last_started_cells = None
+        self.confirmed_failed_boards = set()
+        self.unattributed_loss = False
         self.failure_recovery = False
         self.manual_intervention = False
         self.manual_stage = None
@@ -285,9 +291,17 @@ class FormationsController:
             loss_stage = obs.stage
             if loss_stage is not None and not self._plausible_stage(loss_stage):
                 loss_stage = None
-            self.manual_intervention = (loss_stage is not None
-                                        and (self._has_attempted_guide(loss_stage)
-                                             or self.manual_attempt_stage == tuple(loss_stage)))
+            self.unattributed_loss = True
+            if (loss_stage is not None and tuple(loss_stage) == self.battle_stage
+                    and tuple(loss_stage) == self.confirmed_stage):
+                self._record_failed_board(tuple(loss_stage))
+            attempted_guide = loss_stage is not None and self._has_attempted_guide(loss_stage)
+            manual_attempt = loss_stage is not None and self.manual_attempt_stage == tuple(loss_stage)
+            alternative = (self._alternative(loss_stage) if attempted_guide and not manual_attempt
+                           and not self._has_attempted_alternative(loss_stage) else None)
+            self.alternative_pending_stage = tuple(loss_stage) if alternative is not None else None
+            self.manual_intervention = bool(loss_stage is not None and alternative is None
+                                            and (attempted_guide or manual_attempt))
             self.failure_recovery = not self.manual_intervention
             self.manual_stage = loss_stage or self.battle_stage or self.stage
             self.manual_board_seen = False
@@ -376,6 +390,7 @@ class FormationsController:
             if self.formation is None:
                 return self._hold(f"攻略未收錄 {obs.stage[0]}-{obs.stage[1]}，持續等待")
             self.stage = obs.stage
+            self.using_alternative = False
             self.placed.clear()
             self._placed_forms.clear()
             self.verification_current = False
@@ -476,6 +491,35 @@ class FormationsController:
         return (attempted is not None and current is not None
                 and set(attempted.cells) == set(current.cells))
 
+    def _alternative(self, stage):
+        get_alternative = getattr(self.guide, 'get_alternative', None)
+        if stage is None or get_alternative is None:
+            return None
+        alternative = get_alternative(*stage)
+        primary = self.guide.get(*stage)
+        if alternative is None or primary is None or set(alternative.cells) == set(primary.cells):
+            return None
+        return alternative
+
+    def _has_attempted_alternative(self, stage):
+        attempted_stage = self.alternative_attempted_stage
+        if attempted_stage is None:
+            return False
+        attempted = self._alternative(attempted_stage)
+        current = self._alternative(stage)
+        return (attempted is not None and current is not None
+                and set(attempted.cells) == set(current.cells))
+
+    def _record_failed_board(self, stage):
+        """Only attribute a loss to the last board the tool actually verified."""
+        if self.unattributed_loss and self.last_started_cells is not None:
+            self.confirmed_failed_boards.add((tuple(stage), self.last_started_cells))
+        self.unattributed_loss = False
+
+    def formation_failed(self, stage, formation):
+        return (formation is not None and
+                (tuple(stage), frozenset(formation.cells)) in self.confirmed_failed_boards)
+
     def _count_manual_failure(self, stage):
         if not self._manual_failure_counted:
             self.failures[stage] = self.failures.get(stage, 0) + 1
@@ -535,6 +579,11 @@ class FormationsController:
             if now-self.stage_missing_at >= 8.:
                 return self._hold('無法確認目前關卡，持續等待')
             return None
+        if (self.failure_recovery and obs.state == 'BATTLE'
+                and self.pending is not None and self.pending.name == 'retry'):
+            # A buffered battle frame can follow the retry touch before the
+            # preparation screen appears; it is not a new manual attempt.
+            return None
         if (obs.state == 'BATTLE' and confirmed
                 and (not self.manual_intervention
                      or (self.manual_board_seen and current == self.manual_stage))):
@@ -551,6 +600,7 @@ class FormationsController:
             self._manual_progress_stage = None
             self._manual_previous_win = False
             self.pending = None
+            self.last_started_cells = None
             self.started += 1
             self.battle_stage = current
             self.result_seen = self.deferred_loss = False
@@ -576,9 +626,34 @@ class FormationsController:
                     return None
                 return None
             self.manual_stage = current
+            if self.unattributed_loss:
+                self._record_failed_board(current)
             self.manual_board_seen = True
             self._record_manual_progress(current)
             self._count_manual_failure(current)
+            # Result screens often omit the stage label. Decide only after the
+            # preparation screen has independently confirmed the current stage.
+            if (not self.manual_intervention and self.alternative_pending_stage is None
+                    and self._has_attempted_guide(current)
+                    and self.manual_attempt_stage != current
+                    and not self._has_attempted_alternative(current)
+                    and self._alternative(current) is not None):
+                self.alternative_pending_stage = current
+            if not self.manual_intervention and self.alternative_pending_stage == current:
+                alternative = self._alternative(current)
+                if alternative is not None:
+                    self.failure_recovery = False
+                    self.manual_stage = None
+                    self.battle_stage = None
+                    self.battle_seen = self.result_seen = False
+                    self.pending = None
+                    self.stage = current
+                    self.formation = alternative
+                    self.using_alternative = True
+                    self.alternative_pending_stage = None
+                    self.clear_required = True
+                    self.reason = '套用第二套攻略'
+                    return None
             if (not self.manual_intervention and not self._has_attempted_guide(current)
                     and self.manual_attempt_stage != current):
                 self.failure_recovery = False
@@ -795,7 +870,11 @@ class FormationsController:
         elif action.name == "start":
             self.manual_attempt_stage = None
             if self.verification_current and self.verified_stage == self.stage:
-                self.guide_attempted_stage = tuple(self.stage)
+                self.last_started_cells = frozenset(self.formation.cells) if self.formation else None
+                if self.using_alternative:
+                    self.alternative_attempted_stage = tuple(self.stage)
+                else:
+                    self.guide_attempted_stage = tuple(self.stage)
             self.started += 1
             self.battle_stage = self.stage
             self.result_seen = self.battle_seen = False

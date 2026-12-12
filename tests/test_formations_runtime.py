@@ -572,6 +572,16 @@ class RuntimeTests(unittest.TestCase):
         controller.verified_placements['droppit']['column'] = 0
         self.assertEqual((cell['owned_form'], cell['actual_cell']), ('bubbit', [3, 3]))
 
+    def test_preview_displays_the_alternative_when_it_is_being_applied(self):
+        guide = FormationGuide()
+        controller = FormationsController(guide, self.runner.settings, direct_drag=True)
+        controller.confirmed_stage = controller.stage = (35, 44)
+        controller.formation = guide.get_alternative(35, 44)
+        controller.using_alternative = True
+        details = self.runner._formation_details(guide, controller)
+        self.assertEqual(details['grid'][1][0]['family'], 'pyropup')
+        self.assertEqual(details['source_url'], 'https://www.taptap.cn/moment/864173810570495864')
+
     def test_failure_keeps_session_active_and_manual_battle_resumes_without_rebuilding(self):
         self.runner.foreground_ready = lambda now: True
         self.runner.session_started.set()

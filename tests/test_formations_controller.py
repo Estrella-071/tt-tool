@@ -48,6 +48,110 @@ class ControllerTests(unittest.TestCase):
         self.controller.commit(action, self.now)
         self.now += 1.
 
+    def test_failed_primary_tries_alternative_once_then_waits_for_manual(self):
+        class AlternateGuide(Guide):
+            alternative = SimpleNamespace(cells=((3, 1, 'fish'),))
+
+            def get_alternative(self, chapter, stage):
+                return self.alternative if (chapter, stage) == (26, 45) else None
+
+        self.controller = FormationsController(AlternateGuide(), self.settings)
+        self.controller.stage = self.controller.guide_attempted_stage = (26, 45)
+        retry = self.stable(observation(state='LOSS'))
+        self.assertEqual(retry.name, 'retry')
+        self.assertFalse(self.controller.manual_intervention)
+        self.assertEqual(self.controller.alternative_pending_stage, (26, 45))
+        self.commit(retry)
+        clear = self.stable(observation(count=1))
+        self.assertEqual(clear.name, 'clear')
+        self.assertIs(self.controller.formation, self.controller.guide.alternative)
+        self.assertTrue(self.controller.using_alternative)
+        self.commit(clear)
+        choose = self.controller.observe(observation(count=0), self.now)
+        self.assertEqual(choose.name, 'water')
+        self.commit(choose)
+        place = self.controller.observe(observation(count=0, cards=(card(),)), self.now)
+        while place.name == 'reset_scroll':
+            self.commit(place)
+            place = self.controller.observe(observation(count=0, cards=(card(),)), self.now)
+        self.assertEqual((place.name, place.cell), ('place', (3, 1)))
+        self.commit(place)
+        self.assertIsNone(self.controller.observe(observation(count=1), self.now))
+        self.now += .4
+        start = self.controller.observe(observation(count=1, placement=('fish', 3, 1)), self.now)
+        self.assertEqual(start.name, 'start')
+        self.commit(start)
+        self.assertEqual(self.controller.alternative_attempted_stage, (26, 45))
+        self.stable(observation(state='BATTLE'))
+        retry = self.stable(observation(state='LOSS'))
+        self.assertEqual(retry.name, 'retry')
+        self.assertTrue(self.controller.manual_intervention)
+        self.assertIsNone(self.controller.alternative_pending_stage)
+
+    def test_manual_attempt_does_not_launch_alternative(self):
+        class AlternateGuide(Guide):
+            def get_alternative(self, chapter, stage):
+                return SimpleNamespace(cells=((3, 1, 'fish'),))
+
+        self.controller = FormationsController(AlternateGuide(), self.settings)
+        self.controller.stage = self.controller.guide_attempted_stage = (26, 45)
+        self.controller.manual_attempt_stage = (26, 45)
+        retry = self.stable(observation(state='LOSS'))
+        self.assertEqual(retry.name, 'retry')
+        self.assertTrue(self.controller.manual_intervention)
+        self.assertIsNone(self.controller.alternative_pending_stage)
+
+    def test_alternative_waits_for_stage_confirmation_after_unreadable_loss(self):
+        class AlternateGuide(Guide):
+            alternative = SimpleNamespace(cells=((3, 1, 'fish'),))
+
+            def get_alternative(self, chapter, stage):
+                return self.alternative if (chapter, stage) == (26, 45) else None
+
+        self.controller = FormationsController(AlternateGuide(), self.settings)
+        self.controller.stage = self.controller.guide_attempted_stage = (26, 45)
+        self.controller.battle_stage = (26, 45)
+        retry = self.stable(observation(state='LOSS', stage=None))
+        self.assertEqual(retry.name, 'retry')
+        self.assertIsNone(self.controller.alternative_pending_stage)
+        self.commit(retry)
+        clear = self.stable(observation(count=1))
+        self.assertEqual(clear.name, 'clear')
+        self.assertIs(self.controller.formation, self.controller.guide.alternative)
+        self.assertTrue(self.controller.using_alternative)
+
+    def test_retry_ignores_buffered_battle_until_preparation(self):
+        self.controller.stage = self.controller.battle_stage = (26, 45)
+        retry = self.stable(observation(state='LOSS', stage=(26, 46)))
+        self.assertTrue(self.controller.failure_recovery)
+        self.commit(retry)
+        self.stable(observation(state='BATTLE', stage=(26, 46)))
+        self.assertTrue(self.controller.failure_recovery)
+        self.assertEqual(self.controller.pending.name, 'retry')
+        self.assertIsNone(self.controller.manual_attempt_stage)
+        action = self.stable(observation(stage=(26, 46), count=15))
+        self.assertEqual(action.name, 'clear')
+
+    def test_failure_marker_requires_verified_started_board_and_confirmed_stage(self):
+        self.controller.stage = self.controller.verified_stage = (26, 45)
+        self.controller.formation = self.controller.guide.formation
+        self.controller.verification_current = True
+        self.commit(FormationAction('start'))
+        self.stable(observation(state='BATTLE', stage=(26, 45)))
+        retry = self.stable(observation(state='LOSS', stage=None))
+        self.assertFalse(self.controller.formation_failed((26, 45), self.controller.formation))
+        self.commit(retry)
+        self.stable(observation(stage=(26, 45), count=1))
+        self.assertTrue(self.controller.formation_failed((26, 45), self.controller.formation))
+        self.assertFalse(self.controller.formation_failed((26, 46), self.controller.formation))
+
+    def test_unverified_or_manual_battle_does_not_mark_guide_failed(self):
+        self.controller.stage = (26, 45)
+        self.controller.formation = self.controller.guide.formation
+        self.controller.manual_attempt_stage = (26, 45)
+        self.stable(observation(state='LOSS', stage=(26, 45)))
+        self.assertFalse(self.controller.formation_failed((26, 45), self.controller.formation))
+
     def test_incomplete_guide_confirmation_follows_start_without_counting_again(self):
         self.controller.stage = self.controller.verified_stage = (26, 45)
         self.controller.verification_current = True

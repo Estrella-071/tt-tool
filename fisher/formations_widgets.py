@@ -126,11 +126,13 @@ class FormationCell(QtWidgets.QAbstractButton):
 
 class FormationBoard(QtWidgets.QWidget):
     emptyClicked = QtCore.Signal()
+    variantsChanged = QtCore.Signal()
 
     def __init__(self, tr, parent=None):
         super().__init__(parent)
         self.tr = tr
         self.details = None
+        self.variant_index = 0
         self.cells = []
         grid = QtWidgets.QGridLayout(self)
         grid.setContentsMargins(8, 8, 8, 8)
@@ -170,7 +172,11 @@ class FormationBoard(QtWidgets.QWidget):
 
     def set_details(self, details):
         self.details = deepcopy(details) if details is not None else None
+        variants = (self.details or {}).get('variants') or []
+        if self.variant_index >= len(variants):
+            self.variant_index = 0
         self.retranslate()
+        self.variantsChanged.emit()
 
     def cell_description(self, cell):
         if cell is None:
@@ -209,11 +215,54 @@ class FormationBoard(QtWidgets.QWidget):
         return '\n'.join(lines)
 
     def retranslate(self):
-        grid = (self.details or {}).get('grid') or [[None] * 5 for _ in range(5)]
+        variants = (self.details or {}).get('variants') or []
+        view = variants[self.variant_index] if variants else (self.details or {})
+        grid = view.get('grid') or [[None] * 5 for _ in range(5)]
         for row in range(5):
             for column in range(5):
                 cell = grid[row][column]
                 self.cells[row][column].set_cell(cell, self.cell_description(cell))
+
+
+class FormationVariantHeading(QtWidgets.QWidget):
+    """Draw the board number and a cross only for a confirmed failed board."""
+    def __init__(self, number, parent=None):
+        super().__init__(parent)
+        self.number = number
+        self.failed = False
+        self.setFixedHeight(32)
+        self.setAccessibleName(str(number))
+
+    def paintEvent(self, event):
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        painter.translate(self.width() / 2 - 18, -5)
+        painter.setPen(QtCore.Qt.PenStyle.NoPen)
+        painter.setBrush(QtGui.QColor('#eeeaf2'))
+        painter.drawRoundedRect(QtCore.QRectF(-6, 5, 48, 32), 12, 12)
+        pen = QtGui.QPen(QtGui.QColor('#514564'), 3)
+        pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        path = QtGui.QPainterPath()
+        if self.number == 1:
+            path.moveTo(14, 17)
+            path.lineTo(19, 13)
+            path.lineTo(19, 33)
+            path.moveTo(14, 33)
+            path.lineTo(24, 33)
+        else:
+            path.moveTo(11, 17)
+            path.cubicTo(12, 10, 25, 10, 25, 18)
+            path.cubicTo(25, 23, 15, 29, 11, 33)
+            path.lineTo(26, 33)
+        painter.drawPath(path)
+        if self.failed:
+            pen = QtGui.QPen(QtGui.QColor('#c34349'), 3)
+            pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            painter.drawLine(29, 7, 38, 16)
+            painter.drawLine(38, 7, 29, 16)
 
 
 class FormationPopup(QtWidgets.QDialog):
@@ -225,14 +274,59 @@ class FormationPopup(QtWidgets.QDialog):
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_NoMouseReplay)
         self.setModal(False)
+        self.tr = tr
         self.board = FormationBoard(tr)
         self.board.emptyClicked.connect(self.close)
-        layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.board)
-        available = self.screen().availableGeometry()
-        side = min(560, available.width() - 40, available.height() - 40)
-        self.setFixedSize(side, side)
+        self.board.variantsChanged.connect(self._sync_variants)
+        self.layout_row = QtWidgets.QHBoxLayout(self)
+        self.layout_row.setContentsMargins(0, 0, 0, 0)
+        self.layout_row.setSpacing(8)
+        self.left = QtWidgets.QWidget(self)
+        self.left_layout = QtWidgets.QVBoxLayout(self.left)
+        self.left_layout.setContentsMargins(0, 0, 0, 0)
+        self.left_layout.setSpacing(4)
+        self.left_layout.addWidget(self.board)
+        self.layout_row.addWidget(self.left)
+        self.second_board = None
+        self.headings = []
+        self.right = None
+        self.available = self.screen().availableGeometry()
+        self.single_side = min(560, self.available.width() - 40, self.available.height() - 40)
+        self.setFixedSize(self.single_side, self.single_side)
+
+    def _sync_variants(self):
+        variants = (self.board.details or {}).get('variants') or []
+        if len(variants) > 1 and self.second_board is None:
+            first = FormationVariantHeading(1, self.left)
+            self.left_layout.insertWidget(0, first)
+            self.right = QtWidgets.QWidget(self)
+            right_layout = QtWidgets.QVBoxLayout(self.right)
+            right_layout.setContentsMargins(0, 0, 0, 0)
+            right_layout.setSpacing(4)
+            second = FormationVariantHeading(2, self.right)
+            self.second_board = FormationBoard(self.tr, self.right)
+            self.second_board.emptyClicked.connect(self.close)
+            right_layout.addWidget(second)
+            right_layout.addWidget(self.second_board)
+            self.layout_row.addWidget(self.right)
+            self.headings = [first, second]
+        if self.second_board is not None:
+            showing_both = len(variants) > 1
+            self.right.setVisible(showing_both)
+            self.headings[0].setVisible(showing_both)
+            if showing_both:
+                self.second_board.variant_index = 1
+                self.second_board.set_details(self.board.details)
+                self.second_board.variant_index = 1
+                self.second_board.retranslate()
+                for heading, variant in zip(self.headings, variants):
+                    heading.failed = bool(variant.get('failed'))
+                    heading.update()
+                side = min(560, (self.available.width() - 48) // 2,
+                           self.available.height() - 76)
+                self.setFixedSize(side * 2 + 8, side + 36)
+                return
+        self.setFixedSize(self.single_side, self.single_side)
 
     def showEvent(self, event):
         super().showEvent(event)
