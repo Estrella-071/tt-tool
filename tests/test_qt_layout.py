@@ -489,6 +489,13 @@ class QtLayoutTests(unittest.TestCase):
         self.assertEqual(board.cells[0][0].fill_color.name(), '#ebf8e8')
         self.assertEqual(board.cells[0][1].fill_color.name(), '#def5de')
 
+    def test_snowcub_guide_icon_has_transparent_background(self):
+        from fisher.formations_widgets import _guide_icon
+        icon = _guide_icon(self.guide.form_details('snowcub')['icon_path'], 'snowcub')
+        image = icon.pixmap(200, 200).toImage()
+        self.assertEqual(image.pixelColor(15, 35).alpha(), 0)
+        self.assertGreater(image.pixelColor(100, 100).alpha(), 0)
+
     def test_two_guide_boards_display_side_by_side_with_confirmed_failures(self):
         self.w.switch_mode('formations')
         primary = self.guide.formation_details(35, 44)

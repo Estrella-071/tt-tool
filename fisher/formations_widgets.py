@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Guide board, observed forms and session counters for the main-stage view."""
 from copy import deepcopy
+from functools import lru_cache
 import sys
 
+import cv2
+import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
 
@@ -13,6 +16,27 @@ def _set_text(label, text):
 
 def _stage_text(stage):
     return f'{stage[0]}-{stage[1]}' if stage else '—'
+
+
+@lru_cache(maxsize=16)
+def _guide_icon(path, form):
+    if form != 'snowcub':
+        return QtGui.QIcon(path)
+    image = QtGui.QImage(path).convertToFormat(QtGui.QImage.Format.Format_RGBA8888)
+    if image.isNull():
+        return QtGui.QIcon(path)
+    pixels = np.frombuffer(image.bits(), dtype=np.uint8).reshape(image.height(), image.width(), 4)
+    red = pixels[:, :, 0].astype(np.int16)
+    green = pixels[:, :, 1].astype(np.int16)
+    blue = pixels[:, :, 2].astype(np.int16)
+    transparent = pixels[:, :, 3] == 0
+    aqua = (green > 150) & (blue > 150) & (blue - red > 25) & (green - red > 25)
+    white = (red > 235) & (green > 235) & (blue > 235)
+    candidates = np.uint8(transparent | aqua | white)
+    flood = candidates.copy()
+    cv2.floodFill(flood, None, (0, 0), 2)
+    pixels[flood == 2, 3] = 0
+    return QtGui.QIcon(QtGui.QPixmap.fromImage(image))
 
 
 class FormationStats(QtWidgets.QWidget):
@@ -109,7 +133,8 @@ class FormationCell(QtWidgets.QAbstractButton):
     def set_cell(self, data, tooltip):
         if data != self.data:
             self.data = deepcopy(data)
-            self.guide_icon = QtGui.QIcon(data.get('guide_icon_path') or '') if data else QtGui.QIcon()
+            self.guide_icon = _guide_icon(data.get('guide_icon_path') or '',
+                                         data.get('guide_form')) if data else QtGui.QIcon()
         self.setToolTip('')
         self.setAccessibleName(tooltip)
         self.setCursor(QtCore.Qt.CursorShape.ArrowCursor if data else QtCore.Qt.CursorShape.PointingHandCursor)
