@@ -47,8 +47,6 @@ class FormationsRunner(PhoneRunner):
         stage = controller.confirmed_stage
         if stage is None:
             return None
-        using_alternative = (getattr(controller, 'using_alternative', False)
-                             and controller.stage == stage)
         def describe(formation):
             active = (controller.formation is None or
                       (formation is not None and controller.stage == stage
@@ -64,14 +62,20 @@ class FormationsRunner(PhoneRunner):
 
         primary = guide.get(*stage)
         alternative = guide.get_alternative(*stage)
-        details = describe(alternative if using_alternative and alternative else primary)
-        if primary is not None and alternative is not None:
-            variants = [describe(primary), describe(alternative)]
+        get_third = getattr(guide, 'get_third', None)
+        third = get_third(*stage) if get_third else None
+        formations = [item for item in (primary, alternative, third) if item is not None]
+        active = controller.formation if controller.stage == stage else None
+        selected = next((index for index, item in enumerate(formations)
+                         if active is not None and set(item.cells) == set(active.cells)), 0)
+        details = describe(formations[selected] if formations else None)
+        if len(formations) > 1:
+            variants = [describe(item) for item in formations]
             failed = getattr(controller, 'formation_failed', lambda stage, formation: False)
-            for item, formation in zip(variants, (primary, alternative)):
+            for item, formation in zip(variants, formations):
                 item['failed'] = failed(stage, formation)
             details['variants'] = variants
-            details['selected_variant'] = 1 if using_alternative else 0
+            details['selected_variant'] = selected
         return details
 
     def preview_snapshot(self):
@@ -386,6 +390,7 @@ class FormationsRunner(PhoneRunner):
                     current_details_key = (
                         confirmed_stage, tuple(sorted(controller.observed_forms.items())),
                         getattr(controller, 'using_alternative', False),
+                        getattr(controller, 'using_third', False),
                         frozenset(getattr(controller, 'confirmed_failed_boards', ())),
                         tuple((family, value['row'], value['column'], value.get('form'))
                               for family, value in sorted(controller.verified_placements.items())),

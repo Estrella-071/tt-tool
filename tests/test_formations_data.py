@@ -36,6 +36,14 @@ class FormationGuideTests(unittest.TestCase):
         self.assertIsNone(self.guide.get_alternative(36, 1))
         self.assertNotEqual(set(boards[43].cells), set(self.guide.get(35, 44).cells))
 
+    def test_user_successful_35_60_third_formation_is_stage_specific(self):
+        third = self.guide.get_third(35, 60)
+        self.assertEqual(len(third.cells), 15)
+        self.assertIn((2, 0, 'voltfawn'), third.cells)
+        self.assertIn((0, 0, 'serrabloom'), third.forms)
+        self.assertNotIn('buddi', third.families)
+        self.assertIsNone(self.guide.get_third(35, 61))
+
     def test_missing_stages_are_not_inferred(self):
         for chapter, stage in ((1, 1), (4, 1), (76, 5), (77, 1)):
             self.assertIsNone(self.guide.get(chapter, stage))

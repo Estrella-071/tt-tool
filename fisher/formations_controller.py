@@ -73,6 +73,8 @@ class FormationsController:
         self.alternative_attempted_stage = None
         self.alternative_pending_stage = None
         self.using_alternative = False
+        self.using_third = False
+        self.third_attempted_stage = None
         self.last_started_cells = None
         self.confirmed_failed_boards = set()
         self.unattributed_loss = False
@@ -297,8 +299,8 @@ class FormationsController:
                 self._record_failed_board(tuple(loss_stage))
             attempted_guide = loss_stage is not None and self._has_attempted_guide(loss_stage)
             manual_attempt = loss_stage is not None and self.manual_attempt_stage == tuple(loss_stage)
-            alternative = (self._alternative(loss_stage) if attempted_guide and not manual_attempt
-                           and not self._has_attempted_alternative(loss_stage) else None)
+            alternative = (self._next_alternative(loss_stage)
+                           if attempted_guide and not manual_attempt else None)
             self.alternative_pending_stage = tuple(loss_stage) if alternative is not None else None
             self.manual_intervention = bool(loss_stage is not None and alternative is None
                                             and (attempted_guide or manual_attempt))
@@ -391,6 +393,7 @@ class FormationsController:
                 return self._hold(f"攻略未收錄 {obs.stage[0]}-{obs.stage[1]}，持續等待")
             self.stage = obs.stage
             self.using_alternative = False
+            self.using_third = False
             self.placed.clear()
             self._placed_forms.clear()
             self.verification_current = False
@@ -509,6 +512,22 @@ class FormationsController:
         current = self._alternative(stage)
         return (attempted is not None and current is not None
                 and set(attempted.cells) == set(current.cells))
+
+    def _next_alternative(self, stage):
+        alternative = self._alternative(stage)
+        if alternative is not None and not self._has_attempted_alternative(stage):
+            return alternative
+        get_third = getattr(self.guide, 'get_third', None)
+        third = get_third(*stage) if get_third and stage else None
+        if third is None:
+            return None
+        if self.third_attempted_stage is not None:
+            previous = get_third(*self.third_attempted_stage)
+            if previous is not None and set(previous.cells) == set(third.cells):
+                return None
+        if alternative is not None and set(third.cells) == set(alternative.cells):
+            return None
+        return third
 
     def _record_failed_board(self, stage):
         """Only attribute a loss to the last board the tool actually verified."""
@@ -636,11 +655,10 @@ class FormationsController:
             if (not self.manual_intervention and self.alternative_pending_stage is None
                     and self._has_attempted_guide(current)
                     and self.manual_attempt_stage != current
-                    and not self._has_attempted_alternative(current)
-                    and self._alternative(current) is not None):
+                    and self._next_alternative(current) is not None):
                 self.alternative_pending_stage = current
             if not self.manual_intervention and self.alternative_pending_stage == current:
-                alternative = self._alternative(current)
+                alternative = self._next_alternative(current)
                 if alternative is not None:
                     self.failure_recovery = False
                     self.manual_stage = None
@@ -650,9 +668,10 @@ class FormationsController:
                     self.stage = current
                     self.formation = alternative
                     self.using_alternative = True
+                    self.using_third = alternative is not self._alternative(current)
                     self.alternative_pending_stage = None
                     self.clear_required = True
-                    self.reason = '套用第二套攻略'
+                    self.reason = '套用第三套攻略' if self.using_third else '套用第二套攻略'
                     return None
             if (not self.manual_intervention and not self._has_attempted_guide(current)
                     and self.manual_attempt_stage != current):
@@ -871,7 +890,9 @@ class FormationsController:
             self.manual_attempt_stage = None
             if self.verification_current and self.verified_stage == self.stage:
                 self.last_started_cells = frozenset(self.formation.cells) if self.formation else None
-                if self.using_alternative:
+                if self.using_third:
+                    self.third_attempted_stage = tuple(self.stage)
+                elif self.using_alternative:
                     self.alternative_attempted_stage = tuple(self.stage)
                 else:
                     self.guide_attempted_stage = tuple(self.stage)

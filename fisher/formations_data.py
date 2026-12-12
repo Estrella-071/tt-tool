@@ -84,12 +84,16 @@ class FormationGuide:
                 self._stages[key] = formation
         self.formations = tuple(self.formations)
         self._alternatives = {}
+        self._third_formations = {}
         alternative_path = path.parent / 'taptap-35.json'
         if path.name == 'guide.json' and alternative_path.exists():
             alternatives = json.loads(alternative_path.read_text(encoding='utf-8'))
             if alternatives.get('schema') != 1:
                 raise ValueError('Unsupported alternate formation schema')
-            for record in alternatives['formations']:
+            records = [(record, self._alternatives) for record in alternatives['formations']]
+            records += [(record, self._third_formations)
+                        for record in alternatives.get('third_formations', [])]
+            for record, destination in records:
                 forms = tuple(tuple(cell) for cell in record['cells'])
                 cells = tuple((row, column, self.family_for(form)) for row, column, form in forms)
                 stages = tuple(record['stages'])
@@ -107,9 +111,9 @@ class FormationGuide:
                                       record['url'], record.get('notes', ''))
                 for stage in stages:
                     key = (formation.chapter, stage)
-                    if key in self._alternatives:
+                    if key in destination:
                         raise ValueError('Duplicate alternate formation stage')
-                    self._alternatives[key] = formation
+                    destination[key] = formation
 
     def get(self, chapter, stage):
         """Return the selected source for this exact stage, or None for a gap."""
@@ -118,6 +122,10 @@ class FormationGuide:
     def get_alternative(self, chapter, stage):
         """Return a separately sourced second attempt for this exact stage."""
         return self._alternatives.get((chapter, stage))
+
+    def get_third(self, chapter, stage):
+        """Return the locally recorded third attempt for this exact stage."""
+        return self._third_formations.get((chapter, stage))
 
     def family_for(self, form):
         """Treat every evolution and Glitter artwork as the same Tatari family."""

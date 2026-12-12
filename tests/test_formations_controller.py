@@ -101,6 +101,29 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(self.controller.manual_intervention)
         self.assertIsNone(self.controller.alternative_pending_stage)
 
+    def test_failed_second_board_selects_third_then_waits_after_third_fails(self):
+        class ThreeBoardGuide(Guide):
+            alternative = SimpleNamespace(cells=((3, 1, 'fish'),))
+            third = SimpleNamespace(cells=((4, 1, 'fish'),))
+
+            def get_alternative(self, chapter, stage):
+                return self.alternative
+
+            def get_third(self, chapter, stage):
+                return self.third
+
+        self.controller = FormationsController(ThreeBoardGuide(), self.settings)
+        self.controller.stage = self.controller.guide_attempted_stage = (26, 45)
+        self.controller.alternative_attempted_stage = (26, 45)
+        retry = self.stable(observation(state='LOSS'))
+        self.assertFalse(self.controller.manual_intervention)
+        self.commit(retry)
+        self.stable(observation(count=1))
+        self.assertIs(self.controller.formation, self.controller.guide.third)
+        self.assertTrue(self.controller.using_third)
+        self.controller.third_attempted_stage = (26, 45)
+        self.assertIsNone(self.controller._next_alternative((26, 45)))
+
     def test_alternative_waits_for_stage_confirmation_after_unreadable_loss(self):
         class AlternateGuide(Guide):
             alternative = SimpleNamespace(cells=((3, 1, 'fish'),))

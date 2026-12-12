@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Guide board, observed forms and session counters for the main-stage view."""
 from copy import deepcopy
+import sys
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
@@ -251,11 +252,15 @@ class FormationVariantHeading(QtWidgets.QWidget):
             path.lineTo(19, 33)
             path.moveTo(14, 33)
             path.lineTo(24, 33)
-        else:
+        elif self.number == 2:
             path.moveTo(11, 17)
             path.cubicTo(12, 10, 25, 10, 25, 18)
             path.cubicTo(25, 23, 15, 29, 11, 33)
             path.lineTo(26, 33)
+        else:
+            path.moveTo(11, 14)
+            path.cubicTo(29, 9, 29, 23, 17, 23)
+            path.cubicTo(30, 22, 30, 38, 11, 33)
         painter.drawPath(path)
         if self.failed:
             pen = QtGui.QPen(QtGui.QColor('#c34349'), 3)
@@ -269,7 +274,7 @@ class FormationPopup(QtWidgets.QDialog):
     visibilityChanged = QtCore.Signal(bool)
 
     def __init__(self, tr, parent=None):
-        super().__init__(parent, QtCore.Qt.WindowType.Popup | QtCore.Qt.WindowType.FramelessWindowHint)
+        super().__init__(parent, QtCore.Qt.WindowType.Popup | QtCore.Qt.WindowType.FramelessWindowHint | QtCore.Qt.WindowType.NoDropShadowWindowHint)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_NoMouseReplay)
@@ -282,6 +287,7 @@ class FormationPopup(QtWidgets.QDialog):
         self.layout_row.setContentsMargins(0, 0, 0, 0)
         self.layout_row.setSpacing(8)
         self.left = QtWidgets.QWidget(self)
+        self.left.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
         self.left_layout = QtWidgets.QVBoxLayout(self.left)
         self.left_layout.setContentsMargins(0, 0, 0, 0)
         self.left_layout.setSpacing(4)
@@ -290,46 +296,63 @@ class FormationPopup(QtWidgets.QDialog):
         self.second_board = None
         self.headings = []
         self.right = None
+        self.extra_boards = []
         self.available = self.screen().availableGeometry()
         self.single_side = min(560, self.available.width() - 40, self.available.height() - 40)
         self.setFixedSize(self.single_side, self.single_side)
 
     def _sync_variants(self):
         variants = (self.board.details or {}).get('variants') or []
-        if len(variants) > 1 and self.second_board is None:
+        count = max(1, len(variants))
+        while len(self.extra_boards) < count - 1:
+            index = len(self.extra_boards) + 1
+            container = QtWidgets.QWidget(self)
+            container.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
+            layout = QtWidgets.QVBoxLayout(container)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(4)
+            heading = FormationVariantHeading(index + 1, container)
+            board = FormationBoard(self.tr, container)
+            board.emptyClicked.connect(self.close)
+            layout.addWidget(heading)
+            layout.addWidget(board)
+            self.layout_row.addWidget(container)
+            self.extra_boards.append((container, heading, board))
+        if count > 1 and not self.headings:
             first = FormationVariantHeading(1, self.left)
             self.left_layout.insertWidget(0, first)
-            self.right = QtWidgets.QWidget(self)
-            right_layout = QtWidgets.QVBoxLayout(self.right)
-            right_layout.setContentsMargins(0, 0, 0, 0)
-            right_layout.setSpacing(4)
-            second = FormationVariantHeading(2, self.right)
-            self.second_board = FormationBoard(self.tr, self.right)
-            self.second_board.emptyClicked.connect(self.close)
-            right_layout.addWidget(second)
-            right_layout.addWidget(self.second_board)
-            self.layout_row.addWidget(self.right)
-            self.headings = [first, second]
-        if self.second_board is not None:
-            showing_both = len(variants) > 1
-            self.right.setVisible(showing_both)
-            self.headings[0].setVisible(showing_both)
-            if showing_both:
-                self.second_board.variant_index = 1
-                self.second_board.set_details(self.board.details)
-                self.second_board.variant_index = 1
-                self.second_board.retranslate()
-                for heading, variant in zip(self.headings, variants):
-                    heading.failed = bool(variant.get('failed'))
-                    heading.update()
-                side = min(560, (self.available.width() - 48) // 2,
-                           self.available.height() - 76)
-                self.setFixedSize(side * 2 + 8, side + 36)
-                return
-        self.setFixedSize(self.single_side, self.single_side)
+            self.headings = [first]
+        if self.headings:
+            self.headings[0].setVisible(count > 1)
+            self.headings[0].failed = bool(variants and variants[0].get('failed'))
+            self.headings[0].update()
+        self.headings = self.headings[:1] + [item[1] for item in self.extra_boards]
+        for index, (container, heading, board) in enumerate(self.extra_boards, 1):
+            container.setVisible(index < count)
+            if index < count:
+                board.variant_index = index
+                board.set_details(self.board.details)
+                heading.failed = bool(variants[index].get('failed'))
+                heading.update()
+        self.right = self.extra_boards[0][0] if self.extra_boards else None
+        self.second_board = self.extra_boards[0][2] if self.extra_boards else None
+        if count == 1:
+            self.setFixedSize(self.single_side, self.single_side)
+        else:
+            side = min(560, (self.available.width() - 40 - 8 * (count - 1)) // count,
+                       self.available.height() - 76)
+            self.setFixedSize(side * count + 8 * (count - 1), side + 36)
 
     def showEvent(self, event):
         super().showEvent(event)
+        if sys.platform == 'win32':
+            # Windows 11 otherwise draws a visible border around the transparent popup.
+            import ctypes
+            from ctypes import wintypes
+            border_none = wintypes.DWORD(0xFFFFFFFE)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                wintypes.HWND(int(self.winId())), 34,
+                ctypes.byref(border_none), ctypes.sizeof(border_none))
         self.visibilityChanged.emit(True)
 
     def hideEvent(self, event):

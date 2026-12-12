@@ -46,6 +46,11 @@ tried only after the primary guide has already failed and the tool has verified
 the stage, and a further failure waits for manual adjustment. The photographs
 are not bundled. Source contributions retain their respective owners' rights.
 
+The `third_formations` entry for 35-60 records the user's successful manual
+formation, reconstructed from the retained next-stage preparation screen. Its
+level is an observation, not a guaranteed minimum. It is tried after both
+other formations have failed for that stage.
+
 To rebuild the snapshot from the same source data, run:
 
 ```powershell

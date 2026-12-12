@@ -2343,5 +2343,94 @@
       "notes": "TapTap 討論區 D 的過關後陣容；關卡區間依留言文字，截圖標題為下一關。",
       "source_image": "Fm8z04-x_HW4cvtoheBu9MuGDyCO_20261125043906.webp"
     }
+  ],
+  "third_formations": [
+    {
+      "chapter": 35,
+      "stages": [
+        60
+      ],
+      "cells": [
+        [
+          0,
+          0,
+          "serrabloom"
+        ],
+        [
+          0,
+          1,
+          "rizzler"
+        ],
+        [
+          0,
+          2,
+          "frugagon"
+        ],
+        [
+          0,
+          3,
+          "rockwu"
+        ],
+        [
+          0,
+          4,
+          "blitzmane"
+        ],
+        [
+          1,
+          1,
+          "cheerspring"
+        ],
+        [
+          1,
+          2,
+          "hyphoria"
+        ],
+        [
+          1,
+          3,
+          "charflutter"
+        ],
+        [
+          1,
+          4,
+          "frostique"
+        ],
+        [
+          2,
+          0,
+          "zapantler"
+        ],
+        [
+          2,
+          1,
+          "azurion"
+        ],
+        [
+          2,
+          2,
+          "waveflutter"
+        ],
+        [
+          2,
+          3,
+          "tideon"
+        ],
+        [
+          3,
+          1,
+          "clangnaga"
+        ],
+        [
+          3,
+          2,
+          "cluckeroo"
+        ]
+      ],
+      "level": 768,
+      "source_id": "user-35-60",
+      "url": "",
+      "notes": "User-reported successful manual formation at 35-60; recorded from the retained 35-61 preparation screen."
+    }
   ]
 }

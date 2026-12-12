@@ -509,6 +509,21 @@ class QtLayoutTests(unittest.TestCase):
         self.w.update_formation_details(dict(details, verification_current=True))
         self.assertEqual(dialog.second_board.cells[1][0].data['family'], 'pyropup')
 
+    def test_three_guide_boards_display_simultaneously(self):
+        self.w.switch_mode('formations')
+        boards = [self.guide.get(35, 60), self.guide.get_alternative(35, 60),
+                  self.guide.get_third(35, 60)]
+        variants = [self.guide.formation_details(35, 60, formation=board)
+                    for board in boards]
+        variants[0]['failed'] = variants[1]['failed'] = True
+        variants[2]['failed'] = False
+        self.w.update_formation_details(dict(variants[0], variants=variants))
+        self.w.formation_info.click()
+        dialog = self.w.formation_dialog
+        self.assertEqual([heading.failed for heading in dialog.headings], [True, True, False])
+        self.assertEqual(dialog.extra_boards[1][2].cells[2][0].data['family'], 'voltfawn')
+        self.assertLess(dialog.extra_boards[0][0].x(), dialog.extra_boards[1][0].x())
+
     def test_guide_source_opens_current_localized_chapter_instead_of_submission_evidence(self):
         self.w.switch_mode('formations')
         details = self.formation_details()
