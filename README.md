@@ -4,7 +4,7 @@
 
 tt tool is a Windows companion for fishing, Ruins Adventure and main stages in Clash of Critters on Android. It previews the phone over USB and recognizes activity screens locally. Phone input begins after you select an activity and start a session.
 
-**[Download the Windows x64 installer](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.0/tt-tool-1.1.0-windows-x64-setup.exe)** · [v1.1.0 release notes and checksums](https://github.com/Estrella-071/tt-tool/releases/tag/v1.1.0)
+**[Download the Windows x64 installer](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.3/tt-tool-1.1.3-windows-x64-setup.exe)** · [v1.1.3 release notes and checksums](https://github.com/Estrella-071/tt-tool/releases/tag/v1.1.3)
 
 ![Main stages in English, with chapter coverage, session counters and the i button](docs/images/tt-tool/en-main.png)
 
@@ -27,15 +27,20 @@ If you skip both shortcuts, open the **tt tool** shortcut inside the installatio
 
 *The settings screenshot uses a sample preview. Recognition depends on the phone, stream latency and game layout. See the [ADB mobile guide](docs/ADB.md) for details.*
 
+
+Fishing settings include **Auto-claim better rods**, which is off by default. When enabled, the tool handles supported rod reward screens. Fishing statistics include rods used, and timing adapts to confirmed phone touch acknowledgements. Local emulator ADB endpoints are discovered when available.
+
 ## Main stage automation
 
-Version 1.1.0 includes **Main stages** in the Windows installer. Open the game’s main stage map or formation screen, select **Main stages**, then choose **Start stages**. From source, run `python qt_fishing.py --formations`.
+Version 1.1.3 includes **Main stages** in the Windows installer. Open the game’s main stage map or formation screen, select **Main stages**, then choose **Start stages**. From source, run `python qt_fishing.py --formations`.
+
+Chapter 35 includes an alternative guide, with a third formation for 35-60. After a confirmed defeat, the tool tries the next distinct formation; once the available guides have failed, it waits for manual adjustment. Select **i** to compare boards side by side; a red cross marks a confirmed loss. During manual adjustment, select a board or its number to have the tool arrange it, then adjust and start the battle in the game.
 
 tt tool uses the bundled [Critter Formations guide](https://critterformations.com/) to recall the team and drag critters onto its 5×5 board. Four forms and glitter appearances count as the same critter family. Each placement is checked before battle starts. The game’s own auto battle continues until a boss or defeat; tt tool handles the next boss and changes formation when needed.
 
 After a defeat, tt tool tries the current guide only if its critters or grid positions differ from the last verified guide attempt. If the same board has already been tried—even at a different stage—it returns to formation and **waits for manual adjustment without ending the session**. Adjust the team and start battle in the game to continue automatically. A form difference alone does not trigger substitutions or establish why the battle failed.
 
-Select **i** to open the rounded, square guide board. Muted red cells show a lower recognized form and muted green cells a higher one. Click an empty cell or outside the board to close it. **Formation guide** opens the current chapter on the website. The panel forecasts missing guide stages and displays **Starting stage**, **Current stage**, **Cleared** and **Elapsed**.
+Select **i** to open the rounded, square guide board. Muted red cells show a lower recognized form and muted green cells a higher one. Click outside the board to close it. **Formation guide** opens the current chapter on the website. The panel forecasts missing guide stages and displays **Starting stage**, **Current stage**, **Cleared** and **Elapsed**.
 
 **Settings** offers observation without phone input, human-like dragging, continuous progression, and optional attempt/time limits. Human-like dragging uses smooth, small path changes and slightly varied press/release positions.
 
@@ -51,7 +56,7 @@ Temporary recognition uncertainty keeps the session active and waits for confirm
 
 From the bottom of the window, choose **Maintenance → Check for updates**. From v1.0.5 onward, installed copies can download and verify a new release, then update in place after you confirm.
 
-For an early build that uses the former numbering v1.1.0, v1.2.0 or v1.3.0 and has no Main stages tab, close tt tool and install the current 1.1.0 package once. Settings are preserved. The current 1.1.0 release already includes Main stages and needs no such migration.
+For an early build that uses the former numbering v1.1.0, v1.2.0 or v1.3.0 and has no Main stages tab, close tt tool and install the current 1.1.3 package once. Settings are preserved. The current 1.1.3 release already includes Main stages and needs no such migration.
 
 Open the app and data folders or start the uninstaller from **Maintenance**. The uninstall confirmation shows the installation folder. Updates preserve your data, and uninstall keeps it by default. Select **Also delete local tt tool data** to remove it. Windows may display **Unknown publisher** because the installer is unsigned. [Windows installer guide](docs/INSTALLER.md)
 

@@ -12,7 +12,7 @@ from fisher.adb import Frame
 from fisher.config import ROOT
 from fisher.controller import Decision
 from fisher.phone_runtime import PhoneRunner
-from fisher.phone_vision import PhoneDetector
+from fisher.phone_vision import PhoneDetector, RodRewards
 from tests.fixtures import make_frame
 
 
@@ -20,6 +20,72 @@ def shifted(image, x, y):
     height, width = image.shape[:2]
     return cv2.warpAffine(image, np.float32([[1, 0, x], [0, 1, y]]),
                           (width, height), borderValue=(30, 30, 30))
+
+
+class RodRewardTests(unittest.TestCase):
+    def test_only_prompt_opens_rewards_and_claim_is_sent_once(self):
+        rods = RodRewards()
+        image = np.zeros((721, 324, 3), np.uint8)
+
+        def place(name, x, y):
+            template = cv2.imread(str(ROOT / 'assets/templates' / f'rod_{name}.png'))
+            h, w = template.shape[:2]
+            image[y:y+h, x:x+w] = template
+
+        place('icon', 273, 623)
+        self.assertIsNone(rods.observe(image, 'IDLE', 0))
+        place('tag', 151, 584)
+        self.assertIsNone(rods.observe(image, 'TIMING', 1))
+        self.assertEqual(rods.observe(image, 'IDLE', 2), (None, None))
+        action, point = rods.observe(image, 'IDLE', 2.2)
+        self.assertEqual(action, 'ROD_OPEN')
+        self.assertAlmostEqual(point[0], .89, places=2)
+        rods.dispatched(action, 2.2)
+        image.fill(0)
+        place('fish', 126, 46)
+        place('close', 149, 686)
+        self.assertEqual(rods.observe(image, 'UNKNOWN', 4), (None, None))
+        place('claim', 268, 576)
+        rods.observe(image, 'UNKNOWN', 5)
+        action, _ = rods.observe(image, 'UNKNOWN', 5.2)
+        self.assertEqual(action, 'ROD_CLAIM')
+        rods.dispatched(action, 5.2)
+        self.assertEqual(rods.observe(image, 'UNKNOWN', 8), (None, None))
+        image[576:612] = 0
+        rods.observe(image, 'UNKNOWN', 9)
+        self.assertEqual(rods.observe(image, 'UNKNOWN', 10)[0], 'ROD_EXIT')
+        self.assertIsNone(rods.observe(image, 'IDLE', 12))
+
+    def test_final_batch_confirmation_uses_detected_button_only_after_claim(self):
+        image = np.zeros((800, 360, 3), np.uint8)
+        rods = RodRewards()
+        point = (.5, .937)
+        self.assertIsNone(rods.observe(image, 'RESULT', 0, claim_point=point))
+        rods.dispatched('ROD_OPEN', 1)
+        self.assertEqual(rods.observe(image, 'RESULT', 2, claim_point=point), (None, None))
+        rods.dispatched('ROD_CLAIM', 3)
+        rods.resume(60)
+        self.assertGreater(rods.deadline, 60)
+        self.assertEqual(rods.observe(image, 'RESULT', 61, claim_point=(.25, .94)), (None, None))
+        self.assertEqual(rods.observe(image, 'RESULT', 62, claim_point=point), (None, None))
+        action, target = rods.observe(image, 'RESULT', 62.2, claim_point=point)
+        self.assertEqual(action, 'ROD_NEXT')
+        np.testing.assert_allclose(target, point)
+        rods.dispatched(action, 63)
+        deadline = rods.deadline
+        rods.dispatched(action, 66)
+        self.assertEqual(rods.deadline, deadline)
+
+    def test_multiple_reward_layouts_require_prior_claim(self):
+        for name in ('card_reward', 'card_reward_three', 'chest_split'):
+            with self.subTest(name=name):
+                image = cv2.imread(str(ROOT / 'tests/assets/ruins' / f'{name}.png'))
+                rods = RodRewards()
+                self.assertIsNone(rods.observe(image, 'UNKNOWN', 0))
+                rods.dispatched('ROD_OPEN', 1)
+                rods.dispatched('ROD_CLAIM', 2)
+                rods.observe(image, 'UNKNOWN', 4)
+                self.assertEqual(rods.observe(image, 'UNKNOWN', 4.2)[0], 'ROD_NEXT')
 
 
 class PhoneAdaptationTests(unittest.TestCase):

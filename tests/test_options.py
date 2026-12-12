@@ -18,6 +18,17 @@ DEFAULTS = dict(DEFAULTS, timing_mode="center", capture_every_n_frames=6)
 
 
 class OptionsTests(unittest.TestCase):
+    def test_result_screen_fluctuation_is_counted_once_per_cast(self):
+        controller = Controller(dict(DEFAULTS))
+        controller.commit('CAST', 1)
+        controller._transition('RESULT', 2)
+        controller._transition('WAIT', 3)
+        controller._transition('RESULT', 4)
+        self.assertEqual((controller.cast_count, controller.result_count), (1, 1))
+        controller.commit('CAST', 5)
+        controller._transition('RESULT', 6)
+        self.assertEqual((controller.cast_count, controller.result_count), (2, 2))
+
     def test_old_config_keeps_profile_and_migrates_sampling_and_retries(self):
         old = {"dry_run": False, "capture_fps": 60, "result_wait_s": 3.5,
                "result_retry_s": 2, "result_max_presses": 3, "max_casts": 3,

@@ -98,6 +98,50 @@ class AdbTests(unittest.TestCase):
         self.assertTrue(r.foreground_recovered.is_set());self.assertTrue(r.commands.empty());r.adb.tap.assert_not_called()
 
     @patch('fisher.phone_runtime.Adb')
+    def test_interrupted_fishing_counts_restore_on_restart_and_start(self, _):
+        import tempfile
+        from pathlib import Path
+        from fisher.controller import Controller
+        from fisher.config import DEFAULTS
+        with tempfile.TemporaryDirectory() as folder, patch('fisher.phone_runtime.DATA_ROOT',Path(folder)):
+            first=PhoneRunner('adb','test-restore',dict(PHONE_DEFAULTS),(1000,500),'com.game')
+            controller=Controller(dict(DEFAULTS))
+            controller.cast_count=1359;controller.result_count=1464
+            first._save_fishing_checkpoint(controller,True)
+            second=PhoneRunner('adb','test-restore',dict(PHONE_DEFAULTS),(1000,500),'com.game')
+            self.assertEqual(second.recovered_counts,(1359,1464))
+            second._command('start',False,controller,time.perf_counter())
+            self.assertEqual((controller.cast_count,controller.result_count),(1359,1464))
+            second._command('end','done',controller,time.perf_counter())
+            third=PhoneRunner('adb','test-restore',dict(PHONE_DEFAULTS),(1000,500),'com.game')
+            self.assertIsNone(third.recovered_counts)
+
+    @patch('fisher.phone_runtime.Adb')
+    def test_memory_pressure_keeps_counts_and_retries(self, _):
+        r=PhoneRunner('adb','test-oom',dict(PHONE_DEFAULTS),(1000,500),'com.game')
+        r.active.set();r.foreground_ok=True;r.foreground_at=time.perf_counter()
+        r.capture=Mock();r.capture.width=360;r.capture.height=800
+        controller=Mock();controller.cast_count=1359;controller.result_count=1464
+        detector=Mock();messages=[]
+        def snapshot():
+            if not messages:
+                raise MemoryError('allocation failed')
+            r.stop.set()
+            return None,None
+        r.capture.snapshot.side_effect=snapshot
+        r.emit=lambda data:messages.append(data)
+        with patch.object(r.stop,'wait',return_value=False), \
+             patch.object(r,'_save_fishing_checkpoint'), \
+             patch('fisher.phone_runtime.Controller',return_value=controller), \
+             patch('fisher.phone_runtime.PhoneDetector',return_value=detector):
+            r._run()
+        self.assertEqual((messages[0]['casts'],messages[0]['results']),(1359,1464))
+        self.assertTrue(messages[0]['active'])
+        self.assertNotIn('error',messages[0])
+        self.assertEqual(r.capture.snapshot.call_count,2)
+        r.adb.tap.assert_not_called()
+
+    @patch('fisher.phone_runtime.Adb')
     def test_foreground_interruption_does_not_advance_controller(self,_):
         r=PhoneRunner('adb','x',dict(PHONE_DEFAULTS),(1000,500),'com.game');r.active.set();r.foreground_ok=False
         r.capture=Mock();r.capture.width=360;r.capture.height=800
@@ -168,6 +212,35 @@ class AdbTests(unittest.TestCase):
         with patch.object(adb,'call',return_value=b'List of devices attached\na device model:X\nb unauthorized\nc offline\n'):
             self.assertEqual([(d.serial,d.state) for d in adb.devices()], [('a','device'),('b','unauthorized'),('c','offline')])
         self.assertIsNone(adb.serial)
+
+    @patch('fisher.adb.shutil.which',return_value='adb.exe')
+    def test_offline_emulator_probes_paired_local_port_without_selecting(self,_):
+        from fisher.adb import Device
+        adb=Adb()
+        initial=[Device('emulator-5554','offline'),Device('phone','device')]
+        refreshed=initial+[Device('127.0.0.1:5555','device')]
+        with patch.object(adb,'call',return_value=b'connected'), patch.object(adb,'devices',return_value=refreshed):
+            self.assertEqual(adb.discover_emulator_tcp(initial),refreshed)
+            adb.call.assert_called_once_with(['connect','127.0.0.1:5555'],timeout=2,selected=False)
+        self.assertIsNone(adb.serial)
+
+    @patch('fisher.adb.shutil.which',return_value='adb.exe')
+    def test_discovery_skips_online_or_already_known_endpoints(self,_):
+        from fisher.adb import Device
+        adb=Adb()
+        initial=[Device('emulator-5554','offline'),Device('127.0.0.1:5555','device'),Device('emulator-5556','device')]
+        with patch.object(adb,'call') as call:
+            self.assertEqual(adb.discover_emulator_tcp(initial, 'emulator-5556'),initial)
+            call.assert_not_called()
+
+    @patch('fisher.adb.shutil.which',return_value='adb.exe')
+    def test_discovery_reconnects_previously_selected_local_endpoint(self,_):
+        from fisher.adb import Device
+        adb=Adb()
+        with patch.object(adb,'call',return_value=b'connected') as call, patch.object(adb,'devices',return_value=[Device('127.0.0.1:5555','device')]):
+            result=adb.discover_emulator_tcp([], '127.0.0.1:5555')
+            self.assertEqual(result[0].state,'device')
+            call.assert_called_once_with(['connect','127.0.0.1:5555'],timeout=2,selected=False)
 
     @patch('fisher.adb.shutil.which',return_value='adb.exe')
     def test_foreground_parsing_and_rotation_guard(self,_):

@@ -173,6 +173,7 @@ class VisualSettingsTests(unittest.TestCase):
         dialog.editor.points['FISHING'] = [.6, .8]
         dialog._fields['input_latency_ms'].slider.setValue(120)
         dialog.continuous.click()
+        dialog.auto_rod.click()
         dialog.layout_buttons['manual'].click()
         self.assertEqual(dialog.layout_mode, 'manual')
         self.assertEqual(dialog.editor.crop, [0., 0., 1., 1.])
@@ -186,6 +187,8 @@ class VisualSettingsTests(unittest.TestCase):
         auto, manual = result['layout_profiles']['auto'], result['layout_profiles']['manual']
         self.assertEqual((auto['tap_x'], auto['tap_y'], auto['input_latency_ms']), (.6, .8, 120))
         self.assertFalse(auto['continuous'])
+        self.assertTrue(auto['auto_rod'])
+        self.assertFalse(manual['auto_rod'])
         self.assertEqual((manual['tap_x'], manual['tap_y'], manual['input_latency_ms']), (.3, .7, 150))
         self.assertFalse(manual['humanize'])
         self.assertEqual(result['crop'], manual['crop'])

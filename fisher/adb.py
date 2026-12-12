@@ -21,7 +21,7 @@ class AdbError(OSError):
 
 PHONE_DEFAULTS = dict(
     tap_x=.5, tap_y=.855, crop=[0, 0, 1, 1], input_latency_ms=80.,
-    max_frame_age=.6, capture_interval=.01, continuous=True,
+    max_frame_age=.6, capture_interval=.01, continuous=True, auto_rod=False,
     stream_delay_ms=60., timing_uncertainty_ms=12., max_casts=20,
     max_session_minutes=15, result_wait_s=1.0, result_retry_s=.35, humanize=True,
     formations_observe_only=False, formations_retry_limit=0,
@@ -30,7 +30,7 @@ PHONE_DEFAULTS = dict(
 
 LAYOUT_PROFILE_KEYS = (
     'tap_x', 'tap_y', 'crop', 'input_latency_ms', 'max_frame_age',
-    'capture_interval', 'continuous', 'stream_delay_ms', 'timing_uncertainty_ms',
+    'capture_interval', 'continuous', 'auto_rod', 'stream_delay_ms', 'timing_uncertainty_ms',
     'max_casts', 'max_session_minutes', 'result_wait_s', 'result_retry_s', 'humanize',
     'ruins_normal_threshold', 'ruins_red_threshold', 'ruins_tap_interval', 'ruins_tap_max',
     'ruins_points',
@@ -105,6 +105,36 @@ class Adb:
                 found.append(Device(parts[0], parts[1], " ".join(parts[2:])))
         return found
 
+    def discover_emulator_tcp(self, devices, preferred=None):
+        """Probe the local ADB port paired with an offline emulator console.
+
+        Discovery does not select a device; the caller must still choose it.
+        """
+        known = {device.serial for device in devices}
+        attempted = False
+        candidates = [device.serial for device in devices if device.state == 'offline']
+        if preferred and preferred not in known:
+            candidates.append(preferred)
+        endpoints = set()
+        for serial in candidates:
+            match = re.fullmatch(r'emulator-(\d+)', serial)
+            local = re.fullmatch(r'127\.0\.0\.1:(\d+)', serial)
+            if not match and not local:
+                continue
+            console_port = int(match.group(1)) if match else int(local.group(1)) - 1
+            if console_port < 5554 or console_port > 5680 or console_port % 2:
+                continue
+            endpoint = f'127.0.0.1:{console_port + 1}'
+            if endpoint in known or endpoint in endpoints:
+                continue
+            endpoints.add(endpoint)
+            try:
+                self.call(['connect', endpoint], timeout=2, selected=False)
+                attempted = True
+            except AdbError:
+                continue
+        return self.devices() if attempted else devices
+
     def capture(self):
         start = time.perf_counter()
         data = self.call(["exec-out", "screencap", "-p"], timeout=3)
@@ -172,6 +202,12 @@ class Adb:
             if self._gesture_transport is None:
                 self._gesture_transport = GestureTransport(self)
             return self._gesture_transport.gesture(points, duration_ms, cancel)
+
+    def timed_tap(self, x, y, cancel=None):
+        with self._input_lock:
+            if self.closed.is_set() or self._gesture_transport is None:
+                raise AdbError('觸控輔助程序尚未就緒')
+            return self._gesture_transport.timed_tap(x, y, cancel)
 
     def prepare_gestures(self, cancel=None):
         """Prepare only an armed input session; callers then require a fresh frame.
@@ -254,6 +290,9 @@ def validate_phone_settings(data, _nested=False):
     if cfg['layout_mode'] not in ('auto', 'manual'):
         raise ValueError('畫面設定模式無效')
     cfg.setdefault("result_wait_s", 1.0)
+    cfg.setdefault("auto_rod", False)
+    if not isinstance(cfg["auto_rod"], bool):
+        raise ValueError("auto_rod 必須為布林值")
     cfg.setdefault("humanize", True)
     cfg.setdefault("result_retry_s", .35)
     cfg.setdefault("ruins_normal_threshold", 45)

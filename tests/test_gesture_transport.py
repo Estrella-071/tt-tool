@@ -23,6 +23,7 @@ cancel = threading.Event()
 running = None
 print('READY 1', flush=True)
 def gesture(number, duration):
+    print('DOWN '+number, flush=True)
     aborted = cancel.wait(duration/1000)
     print(('CANCELLED' if aborted else 'OK')+' '+number+' '+str(duration), flush=True)
 for line in sys.stdin:
@@ -93,6 +94,14 @@ class GestureTransportTests(unittest.TestCase):
         self.assertIn('explicit-test-device', self.commands[0])
         self.adb.call.assert_called_once()
         self.assertEqual(sum(line.startswith('G ') for line in self.writes), 2)
+
+    def test_timed_tap_observes_down_ack_and_reuses_helper(self):
+        with patch('fisher.gesture_transport.subprocess.Popen', side_effect=self.helper):
+            self.assertTrue(self.transport.prepare())
+            measured = self.transport.timed_tap(10, 20)
+        self.assertIsInstance(measured, float)
+        self.assertGreaterEqual(measured, 0)
+        self.assertEqual(sum(line.startswith('G ') for line in self.writes), 1)
 
     def test_cancel_during_gesture_waits_for_touch_end_acknowledgement(self):
         cancelled = threading.Event()

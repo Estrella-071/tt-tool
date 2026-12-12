@@ -159,6 +159,48 @@ class GestureTransport:
         self.close()
         raise OSError('ADB 手勢輸入結果未確認；已取消觸控，請重新連線')
 
+    def timed_tap(self, x, y, cancel=None):
+        """Return the host-side upper bound until Android enqueues the touch."""
+        if any(not isinstance(value, (int, float)) or isinstance(value, bool)
+               or not math.isfinite(value) or not 0 <= value <= 20000 for value in (x, y)):
+            raise ValueError('觸控位置無效')
+        if _cancelled(cancel) or self.stopping.is_set() or self.adb.closed.is_set():
+            return None
+        if self.process is None or self.process.poll() is not None:
+            raise OSError('觸控輔助程序尚未就緒')
+        self.sequence += 1
+        sequence = self.sequence
+        started = time.perf_counter()
+        self._send(f'G {sequence} 30 2 {x:.3f} {y:.3f} {x:.3f} {y:.3f}')
+        deadline = started + 2.5
+        down_delay = None
+        cancel_sent = False
+        while time.perf_counter() < deadline:
+            if not cancel_sent and (_cancelled(cancel) or self.stopping.is_set() or self.adb.closed.is_set()):
+                self._send('C')
+                cancel_sent = True
+            try:
+                line = self.responses.get(timeout=.015)
+            except queue.Empty:
+                continue
+            if line is None:
+                break
+            fields = line.split(' ', 2)
+            if len(fields) < 2 or fields[1] != str(sequence):
+                continue
+            if fields[0] == 'DOWN':
+                down_delay = (time.perf_counter() - started) * 1000
+            elif fields[0] == 'OK':
+                if down_delay is None:
+                    raise OSError('觸控已送出，但無法確認按下時間')
+                return down_delay
+            elif fields[0] == 'CANCELLED':
+                return down_delay
+            elif fields[0] == 'ERR':
+                raise OSError('ADB 觸控輸入失敗：' + fields[-1][:120])
+        self.close()
+        raise OSError('ADB 觸控結果未確認')
+
     def close(self):
         self.stopping.set()
         process = self.process

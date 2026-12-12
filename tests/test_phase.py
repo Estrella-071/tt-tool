@@ -346,4 +346,22 @@ class PhaseRuntimeTests(unittest.TestCase):
         self.assertFalse(any("trial" in f or "logs" in f for f in s.files))
 
 
+
+class PhoneLatencyAdaptationTests(unittest.TestCase):
+    def test_adjusts_to_measured_ack_and_rejects_extreme_outliers(self):
+        from fisher.contact import PhoneDeliveryLatency
+        latency = PhoneDeliveryLatency(80)
+        for _ in range(20):
+            latency.observe_ack(20)
+        fast = latency.total_ms
+        self.assertLess(fast, 50)
+        latency.observe_ack(2000)
+        self.assertEqual(latency.total_ms, fast)
+        for _ in range(30):
+            latency.observe_ack(200)
+        self.assertGreater(latency.total_ms, 130)
+        for _ in range(30):
+            latency.observe_ack(20)
+        self.assertLess(latency.total_ms, 50)
+
 if __name__=="__main__":unittest.main()

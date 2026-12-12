@@ -489,7 +489,7 @@ class VisualSettingsDialog(QtWidgets.QDialog):
             QPushButton:hover {background:#ddd6e7;}
             QPushButton:focus {border:2px solid #8c79ad;}
             QPushButton#primary, QPushButton:checked {background:#5f4e87; color:#fff;}
-            QCheckBox {spacing:8px; padding:4px;}
+            QCheckBox {color:#302b40; spacing:8px; padding:4px;}
             QCheckBox::indicator {width:18px; height:18px; border-radius:9px; background:#d5cede;}
             QCheckBox::indicator:checked {background:#776497; border:4px solid #cfc5dc;}
             QSlider::groove:horizontal {height:6px; border-radius:3px; background:#dad3e2;}
@@ -606,6 +606,9 @@ class VisualSettingsDialog(QtWidgets.QDialog):
             modes.addWidget(self.humanize)
             modes.addStretch(1)
             panel_layout.addLayout(modes)
+            self.auto_rod = QtWidgets.QCheckBox(self.tr('自動領取高級魚竿'))
+            self.auto_rod.setChecked(settings.get('auto_rod', False))
+            panel_layout.addWidget(self.auto_rod)
             panel_layout.addWidget(self._label('釣魚上限', 'sectionTitle'))
             self._add_fields(panel_layout, (
                 ('max_casts', '下鉤上限', 1, 10000, 1, ''),
@@ -721,6 +724,7 @@ class VisualSettingsDialog(QtWidgets.QDialog):
         if self.mode == 'fishing':
             profile['tap_x'], profile['tap_y'] = self.editor.points['FISHING']
             profile['continuous'] = self.continuous.isChecked()
+            profile['auto_rod'] = self.auto_rod.isChecked()
             profile['humanize'] = self.humanize.isChecked()
         else:
             profile['ruins_points'] = deepcopy(self.editor.points)
@@ -732,6 +736,7 @@ class VisualSettingsDialog(QtWidgets.QDialog):
         self.editor.set_values(profile['crop'], self._point_values(profile))
         if self.mode == 'fishing':
             self.continuous.setChecked(profile['continuous'])
+            self.auto_rod.setChecked(profile['auto_rod'])
             self.humanize.setChecked(profile['humanize'])
             self._update_limit_enabled(profile['continuous'])
 

@@ -164,16 +164,16 @@ class QtLayoutTests(unittest.TestCase):
 
     def test_remembers_selected_device_during_discovery_loss_without_switching_to_another(self):
         self.w.preferred_device = self.w.selected_device = 'phone'
-        with patch('qt_fishing.Adb') as adb, \
+        with patch('qt_fishing.shutil.which', return_value='adb.exe'), patch('qt_fishing.Adb.devices') as devices, \
                 patch.object(self.w, 'background', side_effect=lambda work, done: done(work())), \
                 patch.object(self.w, 'connect_device') as connect:
-            adb.return_value.devices.return_value = [Device('emulator', 'device')]
+            devices.return_value = [Device('emulator', 'device')]
             self.real_refresh(self.w)
             self.assertIsNone(self.w.selected_device)
             self.assertEqual(self.w.preferred_device, 'phone')
             self.assertEqual(self.w.headline.text(), '等待上次選擇的手機重新連線')
             connect.assert_not_called()
-            adb.return_value.devices.return_value = [Device('emulator', 'device'), Device('phone', 'device')]
+            devices.return_value = [Device('emulator', 'device'), Device('phone', 'device')]
             self.real_refresh(self.w)
             self.assertEqual(self.w.selected_device, 'phone')
             connect.assert_called_once_with()
@@ -778,11 +778,64 @@ class QtLayoutTests(unittest.TestCase):
     def test_runtime_messages_are_traditional(self):
         self.assertEqual(traditional_text('等待鱼上钩 · 画面未确认，已暂停'),'等待魚上鉤 · 畫面未確認，已暫停')
     def test_auto_connect_only_one_authorized_device(self):
-        device=lambda serial: type('Device',(),{'serial':serial,'state':'device'})()
-        with patch('qt_fishing.Adb') as adb, patch.object(self.w,'background',side_effect=lambda work,done:done(work())), patch.object(self.w,'connect_device') as connect:
-            adb.return_value.devices.return_value=[device('one')];self.real_refresh(self.w);connect.assert_called_once_with()
-            connect.reset_mock();adb.return_value.devices.return_value=[device('one'),device('two')];self.real_refresh(self.w);connect.assert_not_called()
-            self.w.auto_connect=False;adb.return_value.devices.return_value=[device('one')];self.real_refresh(self.w);connect.assert_not_called()
+        with (patch('qt_fishing.shutil.which', return_value='adb.exe'),
+              patch('qt_fishing.Adb.devices') as devices,
+              patch.object(self.w, 'background', side_effect=lambda work, done: done(work())),
+              patch.object(self.w, 'connect_device') as connect):
+            devices.return_value = [Device('one', 'device')]
+            self.real_refresh(self.w)
+            connect.assert_called_once_with()
+            connect.reset_mock()
+            devices.return_value.append(Device('two', 'device'))
+            self.real_refresh(self.w)
+            connect.assert_not_called()
+            self.w.auto_connect = False
+            devices.return_value = [Device('one', 'device')]
+            self.real_refresh(self.w)
+            connect.assert_not_called()
+
+    def test_cancel_ignores_late_capture_even_during_new_attempt(self):
+        epoch = self.w.connection_epoch
+        self.w.disconnect()
+        self.w.busy = True
+        done = Mock()
+        self.w.q.put((epoch, done, Mock(), None))
+        self.w.poll()
+        done.assert_not_called()
+        self.assertTrue(self.w.busy)
+        self.assertFalse(self.w.auto_connect)
+
+    def test_mode_change_during_capture_uses_latest_mode_without_starting(self):
+        self.w.devices = [Device('phone', 'device')]
+        self.w.selected_device = 'phone'
+        self.w.update_device_items()
+        self.w.pending_start = True
+        with (patch.object(self.w, 'background') as background,
+              patch('qt_fishing.shutil.which', return_value='ffmpeg'),
+              patch('qt_fishing.RuinsRunner') as factory):
+            self.w.connect_device()
+            self.w.busy = True
+            self.w.switch_mode('ruins')
+            self.w.busy = False
+            background.call_args.args[1](Mock(image=np.zeros((800, 360, 3), dtype=np.uint8)))
+            factory.return_value.start.assert_called_once()
+            factory.return_value.arm.assert_not_called()
+            self.assertFalse(self.w.pending_start)
+            self.w.runner = None
+
+    def test_ready_mode_switch_reuses_display_without_second_screenshot(self):
+        previous = Mock(shape=(2670, 1200))
+        previous.adb.serial = self.w.selected_device = 'phone'
+        previous.ready.is_set.return_value = True
+        self.w.runner = previous
+        with patch('qt_fishing.RuinsRunner') as factory, patch('qt_fishing.Adb') as adb:
+            self.w.switch_mode('ruins')
+            previous.close.assert_called_once()
+            adb.assert_not_called()
+            self.assertEqual(factory.call_args.args[3], (2670, 1200))
+            factory.return_value.arm.assert_not_called()
+            self.w.runner = None
+
     def test_discovery_retries_even_if_old_device_list_was_authorized(self):
         self.w.devices=[type('Device',(),{'state':'device'})()]
         with patch.object(self.w,'refresh') as refresh:

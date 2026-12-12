@@ -2,6 +2,7 @@
 """Rounded, task-focused Qt interface for the existing ADB phone runner."""
 import html
 import json
+import os
 import queue
 import shutil
 import subprocess
@@ -251,6 +252,9 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.ui_preferences = {}
         self.selected_device = None
         self.preferred_device = None
+        self.connection_epoch = 0
+        self.connecting = False
+        self.closing = False
         self.guide_coverage = None
         self.formation_details = None
         self.session_stats = None
@@ -360,10 +364,46 @@ class FishingWindow(QtWidgets.QMainWindow):
         outer.addWidget(self.formation_stats)
         self.formations_source = self.button('攻略來源 ↗', self.open_formations_source)
         self.formations_source.setToolTip('Critter Formations · critterformations.com')
-        self.stats=QtWidgets.QWidget();stats=QtWidgets.QHBoxLayout(self.stats);stats.setContentsMargins(0,16,0,0);stats.setSpacing(12)
-        self.stat_titles=[]
-        for title,attr in [('下鉤','cast_count'),('結算','result_count')]:
-            card=QtWidgets.QFrame();card.setObjectName('stat');layout=QtWidgets.QVBoxLayout(card);layout.setContentsMargins(20,15,20,15);layout.setSpacing(4);caption=self.label(title,'muted');self.stat_titles.append(caption);layout.addWidget(caption);value=self.label('—','statValue');setattr(self,attr,value);layout.addWidget(value);stats.addWidget(card,1)
+        self.stats = QtWidgets.QWidget()
+        stats = QtWidgets.QGridLayout(self.stats)
+        stats.setContentsMargins(0, 16, 0, 0)
+        stats.setHorizontalSpacing(10)
+        stats.setVerticalSpacing(10)
+        self.stat_titles = []
+        self.stat_cards = []
+        for index, (title, attr) in enumerate((('下鉤', 'cast_count'), ('結算', 'result_count'))):
+            card = QtWidgets.QFrame()
+            card.setObjectName('stat')
+            card_layout = QtWidgets.QVBoxLayout(card)
+            card_layout.setContentsMargins(14, 10, 14, 10)
+            card_layout.setSpacing(3)
+            caption = self.label(title, 'muted')
+            self.stat_titles.append(caption)
+            card_layout.addWidget(caption)
+            value = self.label('—', 'statValue')
+            value.setStyleSheet('font-size: 24px;')
+            setattr(self, attr, value)
+            card_layout.addWidget(value)
+            stats.addWidget(card, 0, index)
+            self.stat_cards.append(card)
+        self.fishing_extra_cards = []
+        self.fishing_extra_values = {}
+        for index, (key, title) in enumerate((('rods_used', '消耗魚竿'),
+                                               ('elapsed', '運行時間')), 1):
+            card = QtWidgets.QFrame()
+            card.setObjectName('stat')
+            card_layout = QtWidgets.QVBoxLayout(card)
+            card_layout.setContentsMargins(14, 10, 14, 10)
+            card_layout.setSpacing(3)
+            card_layout.addWidget(self.label(title, 'muted'))
+            value = self.label('—', 'statValue')
+            value.setStyleSheet('font-size: 24px;')
+            self.fishing_extra_values[key] = value
+            self.fishing_extra_cards.append(card)
+            card_layout.addWidget(value)
+            stats.addWidget(card, 0, index)
+        for column in range(3):
+            stats.setColumnStretch(column, 1)
         outer.addWidget(self.stats)
         outer.addWidget(self.formations_source, alignment=QtCore.Qt.AlignmentFlag.AlignLeft)
         self.entrance=QtCore.QParallelAnimationGroup(self)
@@ -550,6 +590,15 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.formation_stats.setVisible(formations)
         self.formation_info.setVisible(formations)
         self.stats.setVisible(not formations)
+        self.stat_cards[1].setVisible(ruins)
+        if ruins:
+            self.stats.layout().addWidget(self.stat_cards[1], 0, 1)
+        else:
+            for index, card in enumerate(self.fishing_extra_cards, 1):
+                self.stats.layout().addWidget(card, 0, index)
+        for card in self.fishing_extra_cards:
+            card.setVisible(self.mode == 'fishing')
+        self.stats.layout().setColumnStretch(2, 1 if self.mode == 'fishing' else 0)
         self.advanced_toggle.setVisible(True)
         self.control_title.setVisible(True)
         self.title_spacer.changeSize(0, 12 if self.height() < 760 else 30,
@@ -559,19 +608,48 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.set_text(self.stat_titles[1], '已通關' if formations else '已完成' if ruins else '結算')
         self.update_mode_summary();self.update_action_buttons()
         self.fit_action_controls()
-    def switch_mode(self,mode):
-        if mode not in ('fishing', 'ruins', 'formations') or mode==self.mode or self.busy:return
-        connected=self.runner is not None
+    def switch_mode(self, mode):
+        if mode not in ('fishing', 'ruins', 'formations') or mode == self.mode:
+            return
         if self.formation_dialog is not None:
             self.formation_dialog.close()
-        if connected:self.runner.close();self.runner=None;self.set_connected(False)
+        previous = self.runner
+        reuse_display = previous and previous.ready.is_set() and previous.adb.serial == self.selected_device
+        if previous:
+            self.runner = None
+            previous.close()
+            self.set_connected(False)
+            self.clear_preview('等待手機畫面')
+        self.reset_activity()
+        self.pending_start = False
+        self.mode = mode
+        self.apply_mode()
+        self.save_ui_preference('activity', mode)
+        if previous:
+            # The physical display size is independent of each mode's stream
+            # resolution. Reuse it only for the same already connected device.
+            self.set_text(self.headline, '正在切換模式')
+            if reuse_display:
+                try:
+                    self.start_runner(self.selected_device, previous.shape)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    self.show_connection_failure(str(exc))
+            else:
+                self.connect_device()
+
+    def reset_activity(self):
+        self.frame = None
         self.reset_formation_preview()
-        self.guide_coverage = None
+        self.update_guide_coverage(None, clear=True)
         self.update_formation_details(None, clear=True)
         self.update_session_stats(None, clear=True)
-        self.pending_start=False;self.mode=mode;self.apply_mode();self.cast_count.setText('—');self.result_count.setText('—')
-        self.save_ui_preference('activity', mode)
-        if connected:self.set_text(self.headline,'正在切換模式');self.set_text(self.detail,'重新連線手機。');self.connect_device()
+        self.cast_count.setText('—')
+        self.result_count.setText('—')
+        for value in self.fishing_extra_values.values():
+            value.setText('—')
+        self._worker_metrics = {}
+        self.set_text(self.metrics, '等待連線')
+
     def set_connected(self,yes):
         self.connect_btn.setVisible(not yes);self.disconnect_btn.setVisible(yes)
         self.disconnect_btn.setEnabled(yes)
@@ -579,7 +657,7 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.connection_tools.hide()
         self.device.setEnabled(not yes)
         self.update_action_buttons()
-        self.connect_btn.setEnabled(not yes)
+        self.update_connect_button()
     def update_action_buttons(self):
         connected=self.runner is not None;active=connected and self.runner.active.is_set()
         session=connected and self.runner.session_started.is_set()
@@ -767,24 +845,38 @@ class FishingWindow(QtWidgets.QMainWindow):
 
     def observe_requested(self):
         return self.mode == 'formations' and self.draft_settings.get('formations_observe_only', False)
-    def background(self,fn,done):
-        if self.busy:return
-        self.busy=True;self.connect_btn.setEnabled(False)
+    def background(self, fn, done):
+        if self.busy or self.closing:
+            return
+        self.busy = True
+        epoch = self.connection_epoch
+        self.connect_btn.setEnabled(False)
+        self.device.setEnabled(False)
+
         def work():
-            try:self.q.put((done,fn(),None))
-            except Exception as exc:self.q.put((done,None,str(exc)))
-        threading.Thread(target=work,daemon=True).start()
+            try:
+                result = fn()
+            except Exception as exc:
+                self.q.put((epoch, done, None, str(exc)))
+            else:
+                self.q.put((epoch, done, result, None))
+
+        threading.Thread(target=work, daemon=True).start()
+
     def refresh(self):
-        if self.runner or self.busy:
+        if self.runner or self.busy or self.closing:
             return
         if not shutil.which(self.adb_path):
             self.auto_connect = False
             self.show_connection_failure('找不到 ADB；請選擇 Android platform-tools 的 adb.exe')
             return
 
+        preferred = self.preferred_device
         def work():
             adb=Adb(self.adb_path)
-            try:return adb.devices()
+            try:
+                devices=adb.devices()
+                return adb.discover_emulator_tcp(devices, preferred)
             finally:adb.close()
         def done(devices):
             self.connection_tools.hide()
@@ -798,8 +890,14 @@ class FishingWindow(QtWidgets.QMainWindow):
             elif self.selected_device not in authorized:
                 self.selected_device = authorized[0] if len(authorized) == 1 else None
             self.update_device_items()
-            if self.auto_connect and self.selected_device in authorized and (len(authorized)==1 or self.preferred_device is not None):
-                self.set_text(self.headline,'正在連線手機');self.set_text(self.detail,'正在載入手機畫面。');self.connect_device();return
+            if (self.auto_connect and self.selected_device in authorized
+                    and (len(authorized) == 1 or self.preferred_device is not None)):
+                self.connect_device()
+                return
+            if any(d.serial == self.preferred_device and d.state == 'unauthorized' for d in devices):
+                self.set_text(self.headline, '待手機授權')
+                self.set_text(self.detail, '解鎖手機，並在提示中允許這台電腦進行 USB 偵錯。')
+                return
             if self.preferred_device is not None and self.preferred_device not in authorized:
                 self.set_text(self.headline, '等待上次選擇的手機重新連線')
                 self.set_text(self.detail, '若要改用其他裝置，請從清單選擇並連線。')
@@ -820,16 +918,34 @@ class FishingWindow(QtWidgets.QMainWindow):
         states = {'device': '可連線', 'unauthorized': '待手機授權', 'offline': '離線'}
         for device in self.devices:
             status = self.tr(states.get(device.state, device.state))
-            self.device.addItem(f'{device.serial}  ·  {status}', device.serial)
+            model = next((item[6:].replace('_', ' ') for item in getattr(device, 'detail', '').split()
+                          if item.startswith('model:')), '')
+            label = f'{model}  ·  {device.serial}' if model else device.serial
+            self.device.addItem(f'{label}  ·  {status}', device.serial)
+            self.device.setItemData(self.device.count()-1, f'{label}  ·  {status}', QtCore.Qt.ToolTipRole)
         self.device.insertSeparator(self.device.count())
         self.device.addItem(self.tr('重新偵測'), self.SCAN_ACTION)
         self.device.addItem(self.tr('連線工具…'), self.TOOLS_ACTION)
         self.device.setCurrentIndex(max(0, self.device.findData(self.selected_device)))
+        self.update_connect_button()
+
+    def update_connect_button(self):
+        serial = self.device.currentData()
+        authorized = any(d.serial == serial and d.state == 'device' for d in self.devices)
+        self.connect_btn.setEnabled(authorized and not self.runner and not self.busy and not self.connecting)
+
     def select_device_item(self, index):
         value = self.device.itemData(index)
         if isinstance(value, str) or value is None:
             self.selected_device = value
             self.preferred_device = value
+            self.update_connect_button()
+            if self.connect_btn.isEnabled():
+                self.set_text(self.headline, '可連線')
+                self.set_text(self.detail, '請選擇已授權的裝置並連線。')
+            elif value:
+                self.set_text(self.headline, '請選擇已授權的手機。')
+                self.set_text(self.detail, '請確認 USB 資料線、USB 偵錯與授權。')
             return
         self.device.setCurrentIndex(max(0, self.device.findData(self.selected_device)))
         if value == self.SCAN_ACTION:
@@ -842,6 +958,8 @@ class FishingWindow(QtWidgets.QMainWindow):
                 and QtWidgets.QApplication.activeModalWidget() is None):
             self.refresh()
     def connect_device(self):
+        if self.busy or self.connecting or self.runner or self.closing:
+            return
         serial = self.device.currentData()
         if not any(device.serial == serial and device.state == 'device' for device in self.devices):
             self.set_text(self.detail,'請選擇已授權的手機。');return
@@ -854,8 +972,14 @@ class FishingWindow(QtWidgets.QMainWindow):
             self.auto_connect = False
             self.show_connection_failure('找不到 FFmpeg，請在連線工具中指定位置')
             return
-        try:cfg=self.save()
-        except (ValueError,OSError) as exc:self.set_text(self.detail,str(exc));return
+        self.remember_connection_diagnostic('')
+        self.connecting = True
+        self.set_text(self.headline, '正在連線手機')
+        self.set_text(self.detail, '正在載入手機畫面。')
+        self.connect_btn.hide()
+        self.disconnect_btn.show()
+        self.disconnect_btn.setEnabled(True)
+
         def work():
             adb=Adb(self.adb_path,serial)
             try:
@@ -869,29 +993,38 @@ class FishingWindow(QtWidgets.QMainWindow):
             finally:
                 adb.close()
         def done(frame):
-            self.remember_connection_diagnostic('')
+            self.connecting = False
             if frame.image.shape[0] < frame.image.shape[1]:
                 self.show_connection_failure('請將手機轉為直向。')
                 return
-            shape = frame.image.shape[:2]
-            self.update_guide_coverage(None, clear=True)
-            self.update_formation_details(None, clear=True)
-            self.update_session_stats(None, clear=True)
-            if self.mode in self.pending_profile_reset:
-                DeviceProfileStore().clear(serial, shape, self.mode, cfg['crop'])
-                self.pending_profile_reset.discard(self.mode)
-            runner_type = {'fishing': PhoneRunner, 'ruins': RuinsRunner,
-                           'formations': FormationsRunner}[self.mode]
-            self.runner = runner_type(self.adb_path, serial, cfg, shape, ffmpeg=self.ffmpeg_path)
-            self.selected_device = self.preferred_device = serial
-            self.clear_preview('等待手機畫面')
-            self.runner.full_preview.set()
-            self.runner.start()
-            self.toggle_preview(self.preview.isChecked())
-            self.set_connected(True)
-            self.set_text(self.headline, '等待手機畫面')
-            self.set_text(self.detail, '等待第一張可用畫面')
-        self.background(work,done)
+            # Mode and settings may change during the initial screenshot.
+            self.start_runner(serial, frame.image.shape[:2])
+
+        self.background(work, done)
+
+    def start_runner(self, serial, shape):
+        cfg = self.settings()
+        if self.mode in self.pending_profile_reset:
+            DeviceProfileStore().clear(serial, shape, self.mode, cfg['crop'])
+            self.pending_profile_reset.discard(self.mode)
+        runner_type = {'fishing': PhoneRunner, 'ruins': RuinsRunner,
+                       'formations': FormationsRunner}[self.mode]
+        runner = runner_type(self.adb_path, serial, cfg, shape, ffmpeg=self.ffmpeg_path)
+        runner.full_preview.set()
+        try:
+            runner.start()
+        except (OSError, ValueError, RuntimeError):
+            runner.close()
+            raise
+        self.runner = runner
+        self.selected_device = self.preferred_device = serial
+        self.remember_connection_diagnostic('')
+        self.clear_preview('等待手機畫面')
+        self.toggle_preview(self.preview.isChecked())
+        self.set_connected(True)
+        self.set_text(self.headline, '等待手機畫面')
+        self.set_text(self.detail, '等待第一張可用畫面')
+
     def toggle_fishing(self):
         if self.runner and self.runner.active.is_set():self.pause()
         else:self.start()
@@ -908,13 +1041,20 @@ class FishingWindow(QtWidgets.QMainWindow):
     def end(self):
         if self.runner:self.runner.end();self.set_text(self.headline,'已結束')
     def disconnect(self):
-        self.auto_connect=False;self.pending_start=False
-        if self.runner:self.runner.close();self.runner=None
+        self.connection_epoch += 1
+        self.busy = self.connecting = False
+        self.auto_connect = self.pending_start = False
+        if self.runner:
+            self.runner.close()
+            self.runner = None
+        if self.formation_dialog is not None:
+            self.formation_dialog.close()
+        self.reset_activity()
         self.clear_preview('已中斷連線')
-        self.set_connected(False);self.set_text(self.headline,'已中斷連線')
-        self.update_guide_coverage(None, clear=True)
-        self.update_formation_details(None, clear=True)
-        self.update_session_stats(None, clear=True)
+        self.set_connected(False)
+        self.set_text(self.headline, '已中斷連線')
+        self.set_text(self.detail, '請選擇已授權的裝置並連線。')
+
     def clear_preview(self, message):
         self.reset_formation_preview()
         self.preview_message = message
@@ -1060,7 +1200,10 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.detail.setToolTip('<pre>' + html.escape(detail) + '</pre>' if detail else '')
 
     def show_connection_failure(self, error):
-        self.pending_start = False
+        self.pending_start = self.connecting = False
+        self.set_connected(False)
+        if not self.connection_diagnostic:
+            self.remember_connection_diagnostic(error)
         self.set_text(self.headline, '連線未完成')
         self.set_text(self.detail, error)
         self.usb_help.hide()
@@ -1171,12 +1314,21 @@ class FishingWindow(QtWidgets.QMainWindow):
         finally:self._rendering_status=False
     def poll(self):
         while not self.q.empty():
-            done,result,error=self.q.get();self.busy=False;self.connect_btn.setEnabled(not bool(self.runner))
-            if error:
+            epoch, done, result, error = self.q.get()
+            if epoch != self.connection_epoch or self.closing:
+                continue
+            self.busy = False
+            self.device.setEnabled(self.runner is None)
+            self.connect_btn.setEnabled(self.runner is None)
+            if error is not None:
+                if self.connecting:
+                    self.auto_connect = FormationsRunner._transient_connection_error(error)
                 self.show_connection_failure(error)
             else:
-                try:done(result)
-                except (OSError, ValueError) as exc:self.show_connection_failure(str(exc))
+                try:
+                    done(result)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    self.show_connection_failure(str(exc))
         self.update_action_buttons()
         if not self.runner:return
         self.poll_formation_preview()
@@ -1193,7 +1345,9 @@ class FishingWindow(QtWidgets.QMainWindow):
         if latest.get('diagnostic'):
             self.remember_connection_diagnostic(latest['diagnostic'])
         if 'error' in latest:
+            retry = FormationsRunner._transient_connection_error(latest['error'])
             self.disconnect()
+            self.auto_connect = retry
             self.show_connection_failure(latest['error'])
             return
         if self.pending_start and self.runner.ready.is_set():
@@ -1208,6 +1362,11 @@ class FishingWindow(QtWidgets.QMainWindow):
             self.show_preview_image(latest['image'])
         self.update_metrics(latest)
         self.cast_count.setText(str(latest['casts']));self.result_count.setText(str(latest['results']))
+        if self.mode == 'fishing' and latest.get('rods_used') is not None:
+            self.fishing_extra_values['rods_used'].setText(str(latest['rods_used']))
+        if self.mode == 'fishing' and latest.get('elapsed') is not None:
+            seconds = latest['elapsed']
+            self.fishing_extra_values['elapsed'].setText(f'{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}')
     def toggle_maximize(self):
         # Translucent frameless windows do not reliably report Windows' native
         # maximized state. Keep explicit geometry and respect our size limits.
@@ -1302,6 +1461,9 @@ class FishingWindow(QtWidgets.QMainWindow):
             self.close_after_fade = True
             self.close()
     def closeEvent(self,event):
+        self.closing = True
+        self.auto_connect = self.pending_start = False
+        self.discovery_timer.stop()
         for dialog in self.findChildren(QtWidgets.QDialog):
             if dialog.isVisible():
                 dialog.reject()
@@ -1372,6 +1534,7 @@ def main(icon_path=None, *, install_root=None):
     window = FishingWindow(mode, '--start' in sys.argv, install_root=install_root)
     if sys.platform == 'win32' and install_root is not None and not watch_installer_close_request(app, window):
         return
+    window.preferred_device = os.environ.pop('TT_TOOL_PREFERRED_DEVICE', None) or None
     window.show()
     sys.exit(app.exec())
 if __name__=='__main__':main()

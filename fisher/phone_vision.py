@@ -2,7 +2,9 @@
 """Preserve control scale on tall phones instead of stretching the whole screen."""
 import cv2
 import numpy as np
-from .vision import Observation
+from .config import ROOT
+from .ruins_chest import card_reward_target, chest_button_target
+from .vision import Observation, read_image
 from .vision import Detector
 from .templates import W, H
 from .ruins_geometry import error_dialog_target
@@ -188,3 +190,123 @@ class PhoneDetector(Detector):
         if candidates:
             return max(candidates, key=lambda pair: pair[0].confidence)
         return bottom_obs, bottom_frame
+
+
+class RodRewards:
+    """Only enter the reward list from the fishing rod upgrade prompt."""
+
+    def __init__(self):
+        self.templates = {}
+        self.reset()
+
+    def reset(self):
+        self.stage = 'idle'
+        self.deadline = self.retry_at = 0.
+        self.candidate = None
+        self.since = 0.
+        self.last_action = None
+
+    def _match(self, name, region, offset=0):
+        if name not in self.templates:
+            self.templates[name] = read_image(ROOT / 'assets/templates' / f'rod_{name}.png')
+        template = self.templates[name]
+        h, w = template.shape[:2]
+        if region.shape[0] < h or region.shape[1] < w:
+            return None
+        scores = cv2.matchTemplate(region, template, cv2.TM_CCOEFF_NORMED)
+        _, score, _, (x, y) = cv2.minMaxLoc(scores)
+        if score < .80:
+            return None
+        patch = region[y:y+h, x:x+w]
+        # Normalized correlation alone also matches dimmed controls behind overlays.
+        if cv2.absdiff(patch, template).mean() > 36:
+            return None
+        return x + w/2, offset + y + h/2
+
+    def _target(self, image, claim_point=None):
+        height = len(image)
+        if self.stage == 'idle':
+            if not self._match('tag', image[-205:-64]):
+                return None
+            icon = self._match('icon', image[-144:], height-144)
+            if icon and icon[0] > 240:
+                return 'ROD_OPEN', icon
+            return None
+        if self.stage == 'claimed':
+            for name in ('more', 'ok'):
+                button = self._match(name, image[-140:], height-140)
+                if button and abs(button[0]-162) < 20:
+                    x, y = map(round, button)
+                    sides = image[y-5:y+5, [48, 276]]
+                    if np.all(sides[:, :, 1] > 150) and np.all(sides[:, :, 2] < 170):
+                        return 'ROD_NEXT', button
+            scaled = cv2.resize(image, (360, 800))
+            reward = card_reward_target(scaled) or chest_button_target(scaled)
+            if reward:
+                return 'ROD_NEXT', (reward[0]*324, reward[1]*height)
+            # The final batch summary has a narrow green confirmation, unlike
+            # the full-width batch controls. Use the detector's modal evidence
+            # before considering an empty-space tap on the reward animation.
+            if claim_point is not None:
+                x, y = claim_point
+                if .44 <= x <= .56 and .72 <= y <= .97:
+                    return 'ROD_NEXT', (x * 324, y * height)
+            if self._match('title', image[:height//3]):
+                return 'ROD_DISMISS', (162, height-165)
+        close = self._match('close', image[-80:], height-80)
+        if not close or not self._match('fish', image[:132]):
+            return None
+        claim = self._match('claim', image[78:-42], 78)
+        if claim:
+            if self.stage == 'list' and claim[0] > 240:
+                return 'ROD_CLAIM', claim
+            return None
+        if self.stage == 'claimed':
+            return 'ROD_EXIT', close
+        return None
+
+    def observe(self, raw, state, now, *, claim_point=None):
+        """Return None for normal fishing, or (action, point) while holding casts."""
+        # The prompt partly covers the idle button on compressed streams.
+        if self.stage == 'idle' and state not in ('IDLE', 'UNKNOWN'):
+            self.candidate = None
+            return None
+        if now < self.retry_at:
+            return None, None
+        if self.stage != 'idle' and state == 'IDLE':
+            self.reset()
+        height, width = raw.shape[:2]
+        scaled_height = round(height * 324 / width)
+        if scaled_height < 400:
+            return None
+        image = cv2.resize(raw, (324, scaled_height), interpolation=cv2.INTER_AREA)
+        target = self._target(image, claim_point if state == "RESULT" else None)
+        if not target:
+            self.candidate = None
+            return None if self.stage == 'idle' else (None, None)
+        action, (x, y) = target
+        if (not self.candidate or self.candidate[0] != action
+                or abs(self.candidate[1]-y) > 5):
+            self.candidate = action, y
+            self.since = now
+            return None, None
+        delay = .65 if action in ('ROD_EXIT', 'ROD_DISMISS') else .1
+        if now-self.since < delay:
+            return None, None
+        return action, (x/324, y/scaled_height)
+
+    def resume(self, now):
+        self.candidate = None
+        if self.stage != 'idle':
+            self.deadline = now + 45
+
+    def dispatched(self, action, now):
+        if self.stage == 'idle':
+            self.stage = 'list'
+        elif action == 'ROD_CLAIM':
+            self.stage = 'claimed'
+        if action != self.last_action:
+            self.resume(now)
+        self.last_action = action
+        self.candidate = None
+        self.retry_at = now + (1.5 if action == 'ROD_CLAIM' else .8)

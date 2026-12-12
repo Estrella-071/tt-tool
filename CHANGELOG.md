@@ -4,6 +4,13 @@ English · [繁體中文](CHANGELOG.zh-TW.md) · [日本語](CHANGELOG.ja.md) ·
 
 User-facing changes to the Windows releases. The v1.0.2, v1.0.3, and v1.0.4 releases were previously called v1.1.0, v1.2.0, and v1.3.0. Archived installers still display their original numbers.
 
+## [v1.1.3](https://github.com/Estrella-071/tt-tool/releases/tag/v1.1.3)
+
+- Add a second Chapter 35 formation source and a third option for 35-60; automatically try the next distinct guide after a confirmed defeat.
+- Show available formations side by side, mark confirmed defeats, and let players select a formation to prepare for manual adjustment without automatically starting battle.
+- Recognize Rizzler costumes, remove embedded backgrounds from the bear icons, and improve formation popup presentation and failure recovery.
+- Add optional automatic better-rod rewards, rod-use statistics, and fishing timing calibrated from phone touch acknowledgements. Improve local emulator discovery, connection handling, and recovery under memory pressure.
+
 ## [v1.1.0](https://github.com/Estrella-071/tt-tool/releases/tag/v1.1.0)
 
 - Add guide-based main stage progression, boss entry, recall and verified 5×5 placement; normalize all four forms and glitter appearances.

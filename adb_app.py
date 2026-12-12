@@ -32,6 +32,7 @@ class PhoneApp:
         self.observe = tk.BooleanVar(value=True)
         self.preview = tk.BooleanVar(value=True)
         self.continuous = tk.BooleanVar(value=True)
+        self.auto_rod = tk.BooleanVar(value=False)
         self.humanize = tk.BooleanVar(value=True)
         self.headline = tk.StringVar(value="連接你的手機")
         self.detail = tk.StringVar(value="以 USB 連接、開啟 USB 偵錯，並在手機上允許這台電腦。")
@@ -95,6 +96,7 @@ class PhoneApp:
         ttk.Label(right, text="執行設定", font=("Microsoft JhengHei UI", 11, "bold")).pack(anchor="w")
         ttk.Checkbutton(right, text="僅觀察與預測，不操作手機", variable=self.observe).pack(anchor="w", pady=(8, 4))
         ttk.Checkbutton(right, text="持續釣魚（忽略次數和時間上限）", variable=self.continuous).pack(anchor="w", pady=4)
+        ttk.Checkbutton(right, text="自動領取高級魚竿", variable=self.auto_rod).pack(anchor="w", pady=4)
         ttk.Checkbutton(right, text="模擬手動操作（落點、反應與按壓時間）", variable=self.humanize).pack(anchor="w", pady=4)
         tabs = ttk.Notebook(right)
         tabs.pack(fill="x", pady=(6, 0))
@@ -148,12 +150,14 @@ class PhoneApp:
                 self.detail.set("手機設定無法讀取，使用預設值；原檔未改寫。")
         self.crop = list(self.saved["crop"])
         self.continuous.set(self.saved["continuous"])
+        self.auto_rod.set(self.saved["auto_rod"])
         self.humanize.set(self.saved["humanize"])
 
     def settings(self):
         cfg = dict(self.saved)
         cfg.update({key: float(var.get()) for key, var in self.values.items()})
-        cfg.update(crop=list(self.crop), continuous=self.continuous.get(), humanize=self.humanize.get())
+        cfg.update(crop=list(self.crop), continuous=self.continuous.get(), humanize=self.humanize.get(),
+                   auto_rod=self.auto_rod.get())
         return validate_phone_settings(cfg)
 
     def save_settings(self):

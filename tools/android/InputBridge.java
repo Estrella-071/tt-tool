@@ -93,6 +93,7 @@ public final class InputBridge {
                 // Set before injection so even an uncertain DOWN gets a release.
                 down = true;
                 event(downTime, MotionEvent.ACTION_DOWN, x, y);
+                emit("DOWN " + id);
                 int count = points.length / 2;
                 for (int index = 1; index < count; index++) {
                     long deadline = downTime + Math.round((double) duration * index / (count - 1));
@@ -145,7 +146,7 @@ public final class InputBridge {
             id = Integer.parseInt(words[1]);
             int duration = Integer.parseInt(words[2]);
             int count = Integer.parseInt(words[3]);
-            if (id < 1 || duration < 100 || duration > 1500 || count < 2 || count > 120
+            if (id < 1 || duration < 20 || duration > 1500 || count < 2 || count > 120
                     || words.length != 4 + count * 2) {
                 throw new IllegalArgumentException("Invalid gesture bounds");
             }

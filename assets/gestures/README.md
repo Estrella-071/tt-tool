@@ -39,3 +39,9 @@ clearance and bend geometry keep the route smooth while the initial vertical
 lift avoids scrolling the roster. Long observed holds and changes of target
 are not replayed. Disabling humanization retains deterministic geometry and
 the original symmetric speed profile.
+
+For fishing, the helper acknowledges each DOWN after Android accepts it. The
+desktop treats the acknowledgement as a round-trip upper bound and smooths
+recent samples when estimating timing; it is not an exact game-side timestamp.
+The short fishing tap uses the same cancellable stream and always sends UP or
+CANCEL. Existing formation gestures retain their original duration limits.

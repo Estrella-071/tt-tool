@@ -101,6 +101,7 @@ class Controller:
         self.cast_count = 0
         self.cast_attempt_count = 0
         self.result_count = 0
+        self.result_counted = False
         self.result_presses = 0
         self.next_result_press_at = None
         self.motion = Motion(capture_interval(self.cfg))
@@ -123,7 +124,9 @@ class Controller:
         if self.pending_ack and new != self.pending_ack[0]:
             self.pending_ack = None
         if new == "RESULT":
-            self.result_count += 1
+            if not self.result_counted:
+                self.result_count += 1
+                self.result_counted = True
             self.result_presses = 0
             self.next_result_press_at = now + self.cfg["result_wait_s"]
         elif old == "RESULT":
@@ -145,6 +148,7 @@ class Controller:
             self.cast_attempt_count += 1
             if not ack_retry:
                 self.cast_count += 1
+                self.result_counted = False
             self.pending_ack = ("IDLE", now)
         elif action == "HOOK":
             self.pending_ack = ("BITE", now)

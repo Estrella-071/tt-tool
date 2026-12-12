@@ -65,6 +65,29 @@ class DeliveryLatency:
                 "samples": len(self.samples), "rejected": self.rejected}
 
 
+class PhoneDeliveryLatency(DeliveryLatency):
+    """Smooth the measured host-to-device acknowledgement upper bound."""
+    def __init__(self, base_ms):
+        super().__init__(base_ms, learn=False)
+        self.measured_ms = None
+        self.phone_samples = deque(maxlen=9)
+
+    @property
+    def total_ms(self):
+        return self.base_ms if self.measured_ms is None else self.measured_ms
+
+    def observe_ack(self, milliseconds):
+        if not math.isfinite(milliseconds) or not 0 <= milliseconds <= 500:
+            return
+        self.phone_samples.append(milliseconds)
+        # The acknowledgement makes a round trip, so it is an upper bound on
+        # delivery, not the device's exact event time. Keep a display-frame
+        # margin and smooth spikes instead of treating every sample as exact.
+        goal = min(300., max(16., median(self.phone_samples) * .75 + 16.))
+        current = self.base_ms if self.measured_ms is None else self.measured_ms
+        self.measured_ms = current + max(-12., min(12., (goal-current)*.35))
+
+
 class SegmentMotion:
     def __init__(self, interval):
         self.interval = interval

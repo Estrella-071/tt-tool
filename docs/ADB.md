@@ -24,6 +24,9 @@ Temporary recognition uncertainty keeps the session active and waits for confirm
 
 If the screen does not change after setting the hook or pulling the hook, mobile phone fishing will automatically retry after confirming that the screen is still stable; retrying the same hook will not display the count repeatedly. When the screen cannot be confirmed temporarily, it will continue to observe and continue after the recognition is restored. When setting the upper limit of the number of hooks, retries will also be included in the upper limit of the number of operations; the time limit is still valid.
 
+
+Fishing settings include **Auto-claim better rods**, which is off by default. When enabled, the tool handles supported rod reward screens. Fishing statistics include rods used, and timing adapts to confirmed phone touch acknowledgements. Local emulator ADB endpoints are discovered when available.
+
 ## ruins adventure
 
 Select "Ruins Adventure" on the main screen. When switching, the originally executed mode will end and reconnect; open the phone on the ruins exploration page and press "Start Adventure" or the space bar. The program recognizes the entrance, advancement, treasure pop-up window and settlement, and continues to the next round after accepting it. Use the space bar to pause and resume; press End or Esc to end the session.
