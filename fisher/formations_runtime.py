@@ -210,11 +210,15 @@ class FormationsRunner(PhoneRunner):
                 self.capture.uncertainty = arg["timing_uncertainty_ms"] / 1000
                 if self.active.is_set():
                     self.observe_only = arg["formations_observe_only"]
+            elif name == 'select_manual_formation':
+                if self.active.is_set() and not self.observe_only and controller.manual_intervention:
+                    self._manual_formation_request = arg
 
     def _run(self):
         self._input_completed_at = 0.
         self._connection_failure = None
         self._session_ended_at = None
+        self._manual_formation_request = None
         sequence = 0
         last_frame = None
         obs = None
@@ -334,6 +338,24 @@ class FormationsRunner(PhoneRunner):
                     obs = detector.detect(raw, recognize_equipped=read_equipped,
                                           recognize_roster=read_roster,
                                           expected_element=expected_element)
+                    request = self._manual_formation_request
+                    if request is not None:
+                        stage, index = request
+                        self._manual_formation_request = None
+                        if (self.active.is_set() and self.foreground_ready(now)
+                                and controller.manual_intervention and obs.state == 'PREP'
+                                and obs.stage is not None and tuple(obs.stage) == stage
+                                and controller.confirmed_stage == stage):
+                            get_third = getattr(guide, 'get_third', None)
+                            boards = [guide.get(*stage), guide.get_alternative(*stage),
+                                      get_third(*stage) if get_third else None]
+                            boards = [board for board in boards if board is not None]
+                            if 0 <= index < len(boards) and obs.unit_count is not None:
+                                selected = boards[index]
+                                matches = (obs.unit_count == len(selected.cells) and all(
+                                    detector.placement_present(raw, family, row, column)
+                                    for row, column, family in selected.cells))
+                                controller.select_manual_formation(stage, index, matches)
                     if read_equipped and obs.state == 'PREP':
                         inventory_read = True
                     if (self.active.is_set() and pending is not None

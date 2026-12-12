@@ -654,6 +654,7 @@ class FishingWindow(QtWidgets.QMainWindow):
             self.formation_dialog.activateWindow()
             return
         dialog = FormationPopup(self.tr, self)
+        dialog.formationSelected.connect(self.select_manual_formation)
         dialog.board.set_details(self.formation_details)
         self.formation_dialog, self.formation_board = dialog, dialog.board
         dialog.visibilityChanged.connect(lambda visible: self.end_shortcut.setEnabled(not visible))
@@ -668,6 +669,13 @@ class FishingWindow(QtWidgets.QMainWindow):
         dialog.move(self.geometry().center() - dialog.rect().center())
         dialog.show()
         dialog.activateWindow()
+
+    def select_manual_formation(self, index):
+        details = self.formation_details or {}
+        stage = details.get('stage')
+        if (self.mode == 'formations' and self.runner is not None and stage
+                and details.get('waiting_for_manual')):
+            self.runner.commands.put(('select_manual_formation', (tuple(stage), index)))
 
     def update_formation_details(self, details, *, clear=False):
         if clear:

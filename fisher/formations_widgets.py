@@ -127,6 +127,7 @@ class FormationCell(QtWidgets.QAbstractButton):
 
 class FormationBoard(QtWidgets.QWidget):
     emptyClicked = QtCore.Signal()
+    selected = QtCore.Signal(int)
     variantsChanged = QtCore.Signal()
 
     def __init__(self, tr, parent=None):
@@ -151,7 +152,9 @@ class FormationBoard(QtWidgets.QWidget):
         self.retranslate()
 
     def _cell_clicked(self, cell):
-        if cell.data is None:
+        if (self.details or {}).get('waiting_for_manual'):
+            self.selected.emit(self.variant_index)
+        elif cell.data is None:
             self.emptyClicked.emit()
 
     def sizeHint(self):
@@ -166,7 +169,10 @@ class FormationBoard(QtWidgets.QWidget):
 
     def mouseReleaseEvent(self, event):
         if event.button() == QtCore.Qt.MouseButton.LeftButton:
-            self.emptyClicked.emit()
+            if (self.details or {}).get('waiting_for_manual'):
+                self.selected.emit(self.variant_index)
+            else:
+                self.emptyClicked.emit()
             event.accept()
         else:
             super().mouseReleaseEvent(event)
@@ -227,12 +233,21 @@ class FormationBoard(QtWidgets.QWidget):
 
 class FormationVariantHeading(QtWidgets.QWidget):
     """Draw the board number and a cross only for a confirmed failed board."""
+    selected = QtCore.Signal(int)
+
     def __init__(self, number, parent=None):
         super().__init__(parent)
         self.number = number
         self.failed = False
-        self.setFixedHeight(32)
+        self.setFixedHeight(38)
         self.setAccessibleName(str(number))
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == QtCore.Qt.MouseButton.LeftButton:
+            self.selected.emit(self.number - 1)
+            event.accept()
+        else:
+            super().mouseReleaseEvent(event)
 
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
@@ -240,7 +255,9 @@ class FormationVariantHeading(QtWidgets.QWidget):
         painter.translate(self.width() / 2 - 18, -5)
         painter.setPen(QtCore.Qt.PenStyle.NoPen)
         painter.setBrush(QtGui.QColor('#eeeaf2'))
-        painter.drawRoundedRect(QtCore.QRectF(-6, 5, 48, 32), 12, 12)
+        painter.drawRoundedRect(QtCore.QRectF(-2, 5, 40, 36), 12, 12)
+        painter.translate(3, 5)
+        painter.scale(.84, .84)
         pen = QtGui.QPen(QtGui.QColor('#514564'), 3)
         pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin)
@@ -272,16 +289,20 @@ class FormationVariantHeading(QtWidgets.QWidget):
 
 class FormationPopup(QtWidgets.QDialog):
     visibilityChanged = QtCore.Signal(bool)
+    formationSelected = QtCore.Signal(int)
 
     def __init__(self, tr, parent=None):
         super().__init__(parent, QtCore.Qt.WindowType.Popup | QtCore.Qt.WindowType.FramelessWindowHint | QtCore.Qt.WindowType.NoDropShadowWindowHint)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(QtCore.Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.setAutoFillBackground(False)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_NoMouseReplay)
         self.setModal(False)
         self.tr = tr
         self.board = FormationBoard(tr)
         self.board.emptyClicked.connect(self.close)
+        self.board.selected.connect(self.formationSelected)
         self.board.variantsChanged.connect(self._sync_variants)
         self.layout_row = QtWidgets.QHBoxLayout(self)
         self.layout_row.setContentsMargins(0, 0, 0, 0)
@@ -312,14 +333,17 @@ class FormationPopup(QtWidgets.QDialog):
             layout.setContentsMargins(0, 0, 0, 0)
             layout.setSpacing(4)
             heading = FormationVariantHeading(index + 1, container)
+            heading.selected.connect(self.formationSelected)
             board = FormationBoard(self.tr, container)
             board.emptyClicked.connect(self.close)
+            board.selected.connect(self.formationSelected)
             layout.addWidget(heading)
             layout.addWidget(board)
             self.layout_row.addWidget(container)
             self.extra_boards.append((container, heading, board))
         if count > 1 and not self.headings:
             first = FormationVariantHeading(1, self.left)
+            first.selected.connect(self.formationSelected)
             self.left_layout.insertWidget(0, first)
             self.headings = [first]
         if self.headings:
@@ -339,12 +363,35 @@ class FormationPopup(QtWidgets.QDialog):
         if count == 1:
             self.setFixedSize(self.single_side, self.single_side)
         else:
-            side = min(560, (self.available.width() - 40 - 8 * (count - 1)) // count,
+            side = min(530, (self.available.width() - 80 - 8 * (count - 1)) // count,
                        self.available.height() - 76)
-            self.setFixedSize(side * count + 8 * (count - 1), side + 36)
+            self.setFixedSize(side * count + 8 * (count - 1), side + 42)
+        QtCore.QTimer.singleShot(0, self._mask_to_content)
+
+    def _mask_to_content(self):
+        region = QtGui.QRegion()
+        widgets = [self.board] + [item[2] for item in self.extra_boards if item[0].isVisible()]
+        widgets += [heading for heading in self.headings if heading.isVisible()]
+        for widget in widgets:
+            origin = widget.mapTo(self, QtCore.QPoint())
+            rect = QtCore.QRectF(origin.x(), origin.y(), widget.width(), widget.height())
+            if isinstance(widget, FormationVariantHeading):
+                rect = QtCore.QRectF(origin.x() + widget.width() / 2 - 20,
+                                     origin.y(), 40, widget.height())
+            path = QtGui.QPainterPath()
+            path.addRoundedRect(rect, 16 if isinstance(widget, FormationBoard) else 4,
+                                16 if isinstance(widget, FormationBoard) else 4)
+            region = region.united(QtGui.QRegion(path.toFillPolygon().toPolygon()))
+        self.setMask(region)
+
+    def paintEvent(self, event):
+        painter = QtGui.QPainter(self)
+        painter.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_Source)
+        painter.fillRect(self.rect(), QtCore.Qt.GlobalColor.transparent)
 
     def showEvent(self, event):
         super().showEvent(event)
+        QtCore.QTimer.singleShot(0, self._mask_to_content)
         if sys.platform == 'win32':
             # Windows 11 otherwise draws a visible border around the transparent popup.
             import ctypes

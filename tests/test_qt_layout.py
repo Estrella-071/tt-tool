@@ -599,6 +599,7 @@ class QtLayoutTests(unittest.TestCase):
         runner.pause.assert_not_called()
         runner.end.assert_not_called()
         runner.close.assert_not_called()
+        self.w.update_formation_details(self.formation_details(current=True, waiting=False))
         self.w.formation_info.click()
         self.w.formation_board.cells[0][0].click()
         self.app.processEvents()
@@ -608,6 +609,33 @@ class QtLayoutTests(unittest.TestCase):
         self.app.processEvents()
         self.assertIsNone(self.w.formation_dialog)
         runner.end.assert_not_called()
+        self.w.runner = None
+
+    def test_manual_wait_click_enqueues_selected_formation(self):
+        self.w.switch_mode('formations')
+        self.w.update_formation_details(self.formation_details(current=True, waiting=True))
+        runner = self.raw_preview_runner(None)
+        runner.commands = queue.Queue()
+        self.w.runner = runner
+        self.w.formation_info.click()
+        self.w.formation_board.cells[0][0].click()
+        self.assertEqual(runner.commands.get_nowait(), ('select_manual_formation', ((27, 11), 0)))
+        self.w.formation_dialog.close()
+        self.w.runner = None
+
+    def test_manual_wait_heading_selects_its_formation(self):
+        self.w.switch_mode('formations')
+        variants = [self.guide.formation_details(35, 63),
+                    self.guide.formation_details(35, 63, formation=self.guide.get_alternative(35, 63))]
+        details = dict(variants[0], variants=variants, waiting_for_manual=True)
+        self.w.update_formation_details(details)
+        runner = self.raw_preview_runner(None)
+        runner.commands = queue.Queue()
+        self.w.runner = runner
+        self.w.formation_info.click()
+        QtTest.QTest.mouseClick(self.w.formation_dialog.headings[1], QtCore.Qt.MouseButton.LeftButton)
+        self.assertEqual(runner.commands.get_nowait(), ('select_manual_formation', ((35, 63), 1)))
+        self.w.formation_dialog.close()
         self.w.runner = None
 
     def test_manual_wait_hero_keeps_short_heading_and_full_instruction(self):

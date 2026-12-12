@@ -74,6 +74,7 @@ class FormationsController:
         self.alternative_pending_stage = None
         self.using_alternative = False
         self.using_third = False
+        self.manual_rebuild = False
         self.third_attempted_stage = None
         self.last_started_cells = None
         self.confirmed_failed_boards = set()
@@ -277,6 +278,9 @@ class FormationsController:
         if obs.state != 'PREP':
             self.result_pending_at = None
         if obs.state in ("BATTLE", "TRANSITION"):
+            if self.manual_rebuild and obs.state == 'BATTLE':
+                self.manual_rebuild = False
+                self.manual_attempt_stage = tuple(obs.stage) if obs.stage else self.stage
             if (obs.state == "BATTLE" and obs.stage is not None
                     and self._plausible_stage(obs.stage)):
                 if (self.battle_stage is not None and obs.stage != self.battle_stage
@@ -426,6 +430,13 @@ class FormationsController:
             # Keep a free front cell for roster drags that would scroll sideways.
             remaining = outside_buffer
         if not remaining:
+            if self.manual_rebuild:
+                self.manual_rebuild = False
+                self.manual_intervention = True
+                self.manual_board_seen = True
+                self.manual_stage = tuple(self.stage)
+                self.reason = self.MANUAL_WAIT_REASON
+                return None
             if getattr(obs, "auto_locked", False):
                 return self._tap(obs, "start", "陣型已確認，開始戰鬥")
             if obs.auto_battle is None:
@@ -528,6 +539,36 @@ class FormationsController:
         if alternative is not None and set(third.cells) == set(alternative.cells):
             return None
         return third
+
+    def select_manual_formation(self, stage, index, already_matches=False):
+        """Rebuild a selected guide only from the confirmed manual-wait screen."""
+        if (not self.manual_intervention or not self.manual_board_seen
+                or tuple(stage) != self.confirmed_stage or tuple(stage) != self.manual_stage):
+            return False
+        get_third = getattr(self.guide, 'get_third', None)
+        boards = [self.guide.get(*stage), self._alternative(stage),
+                  get_third(*stage) if get_third else None]
+        boards = [board for board in boards if board is not None]
+        if not isinstance(index, int) or not 0 <= index < len(boards):
+            return False
+        if already_matches:
+            return True
+        self.formation = boards[index]
+        self.stage = tuple(stage)
+        self.using_alternative = index > 0
+        self.using_third = index == 2
+        self.manual_intervention = False
+        self.failure_recovery = False
+        self.manual_rebuild = True
+        self.pending = None
+        self.placed.clear()
+        self._placed_forms.clear()
+        self.clear_required = True
+        self.clear_retries = 0
+        self.filter = None
+        self.verification_current = False
+        self.reason = '依所選攻略重新佈陣'
+        return True
 
     def _record_failed_board(self, stage):
         """Only attribute a loss to the last board the tool actually verified."""

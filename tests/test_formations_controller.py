@@ -48,6 +48,23 @@ class ControllerTests(unittest.TestCase):
         self.controller.commit(action, self.now)
         self.now += 1.
 
+    def test_manual_selection_rebuilds_without_starting_battle(self):
+        self.controller.stage = self.controller.confirmed_stage = (26, 45)
+        self.controller.manual_stage = (26, 45)
+        self.controller.manual_intervention = self.controller.manual_board_seen = True
+        self.assertTrue(self.controller.select_manual_formation((26, 45), 0, True))
+        self.assertTrue(self.controller.manual_intervention)
+        self.assertFalse(self.controller.manual_rebuild)
+        self.assertFalse(self.controller.select_manual_formation((26, 46), 0))
+        self.assertTrue(self.controller.select_manual_formation((26, 45), 0))
+        self.assertTrue(self.controller.manual_rebuild)
+        self.controller.clear_required = False
+        self.controller.placed = {'fish': (1, 2)}
+        self.controller._placed_forms = {'fish': None}
+        self.assertIsNone(self.stable(observation(count=1)))
+        self.assertTrue(self.controller.manual_intervention)
+        self.assertFalse(self.controller.manual_rebuild)
+
     def test_failed_primary_tries_alternative_once_then_waits_for_manual(self):
         class AlternateGuide(Guide):
             alternative = SimpleNamespace(cells=((3, 1, 'fish'),))
