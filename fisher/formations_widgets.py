@@ -20,7 +20,7 @@ def _stage_text(stage):
 
 @lru_cache(maxsize=16)
 def _guide_icon(path, form):
-    if form != 'snowcub':
+    if form not in ('snowcub', 'polarpaw'):
         return QtGui.QIcon(path)
     image = QtGui.QImage(path).convertToFormat(QtGui.QImage.Format.Format_RGBA8888)
     if image.isNull():
