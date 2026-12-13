@@ -1282,6 +1282,28 @@ class ControllerTests(unittest.TestCase):
         self.assertIsNone(self.stable(observation(state='BATTLE', stage=(26, 45))))
         self.assertFalse(self.controller.manual_intervention)
 
+    def test_resume_after_manual_stage_advanced_rebuilds_current_guide(self):
+        self.controller.stage = self.controller.battle_stage = (26, 45)
+        self.controller.manual_stage = (26, 45)
+        self.controller.manual_intervention = self.controller.manual_board_seen = True
+        self.controller.manual_resume_stage_check = True
+        action = self.stable(observation(stage=(26, 46), count=15))
+        self.assertEqual(action.name, 'clear')
+        self.assertFalse(self.controller.manual_intervention)
+        self.assertEqual(self.controller.stage, (26, 46))
+        self.assertEqual(self.controller.completed, 1)
+
+    def test_resume_on_same_manual_stage_does_not_rebuild(self):
+        self.controller.stage = self.controller.battle_stage = (26, 45)
+        self.controller.manual_stage = (26, 45)
+        self.controller.manual_intervention = self.controller.manual_board_seen = True
+        self.controller.manual_resume_stage_check = True
+        self.assertIsNone(self.stable(observation(stage=(26, 45), count=15)))
+        self.assertTrue(self.controller.manual_intervention)
+        self.assertFalse(self.controller.manual_resume_stage_check)
+        self.assertIsNone(self.stable(observation(stage=(26, 46), count=15)))
+        self.assertTrue(self.controller.manual_intervention)
+
     def test_manual_battle_with_unreadable_stage_resumes_only_after_victory(self):
         self.controller.guide_attempted_stage = (26, 45)
         self.controller.stage = self.controller.battle_stage = (26, 45)

@@ -557,6 +557,18 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(self.runner._session_stats(controller, 305.)['elapsed_s'], 5.)
         self.assertIsNone(controller.session_start_stage)
 
+    def test_resume_manual_wait_enables_one_stage_reconciliation(self):
+        controller = FormationsController(FormationGuide(), self.runner.settings, direct_drag=True)
+        controller.session_at = 100.
+        controller.manual_intervention = True
+        self.runner.session_started.set()
+        self.runner.active.clear()
+        self.runner.paused_at = 140.
+        self.runner.commands.put(('start', False))
+        with patch('fisher.formations_runtime.time.perf_counter', return_value=150.):
+            self.runner._controls(controller)
+        self.assertTrue(controller.manual_resume_stage_check)
+
     def test_formation_metadata_is_copied_and_retains_actual_tier_difference(self):
         guide = FormationGuide()
         controller = FormationsController(guide, self.runner.settings, direct_drag=True)

@@ -198,6 +198,8 @@ class FormationsRunner(PhoneRunner):
                     self.session_started.set()
                 elif self.paused_at is not None and controller.session_at is not None:
                     controller.session_at += time.perf_counter() - self.paused_at
+                    if controller.manual_intervention:
+                        controller.manual_resume_stage_check = True
                 controller.invalidate()
                 self.paused_at = None
                 self.active.set()

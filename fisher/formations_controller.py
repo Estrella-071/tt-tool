@@ -81,6 +81,7 @@ class FormationsController:
         self.unattributed_loss = False
         self.failure_recovery = False
         self.manual_intervention = False
+        self.manual_resume_stage_check = False
         self.manual_stage = None
         self.manual_board_seen = False
         self.manual_unread_battle = False
@@ -668,7 +669,29 @@ class FormationsController:
             self.reason = '已偵測到手動開戰，繼續自動推關'
             return None
         if obs.state == 'PREP' and confirmed:
+            resume_check = self.manual_resume_stage_check
+            self.manual_resume_stage_check = False
             if self.manual_intervention and self.manual_stage is not None and current != self.manual_stage:
+                previous = self.manual_stage
+                next_stage = ((previous[0], previous[1] + 1) if previous[1] < STAGES_PER_CHAPTER
+                              else (previous[0] + 1, 1))
+                if resume_check and current == next_stage and self.guide.get(*current) is not None:
+                    # The user advanced while the tool was paused. The old
+                    # manual-wait state belongs to the preceding stage.
+                    self._record_progress(previous, current)
+                    self.manual_intervention = self.failure_recovery = False
+                    self.manual_stage = self.manual_attempt_stage = None
+                    self.manual_board_seen = self.manual_unread_battle = False
+                    self._manual_progress_stage = None
+                    self._manual_previous_win = False
+                    self._manual_failure_counted = False
+                    self._manual_retry_sent = False
+                    self.battle_stage = self.stage = self.formation = None
+                    self.battle_seen = self.result_seen = False
+                    self.pending = None
+                    self.clear_required = True
+                    self.reason = '已確認進入下一關，套用攻略'
+                    return None
                 # Reconcile a result-screen OCR mistake only during the tool's
                 # own retry/navigation, never after manual preparation began.
                 if (not self.manual_board_seen and self.pending is not None
