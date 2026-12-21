@@ -106,6 +106,60 @@ class FormationVisionTests(unittest.TestCase):
         self.assertFalse(self.detector.placement_present(image, 'cheerling', 2, 1))
         self.assertTrue(self.detector.placement_present(image, 'zaplet', 2, 1))
 
+    def test_chapter_40_high_stage_header_requires_blue_backing(self):
+        image = self.image('prep_chapter40')
+        for width, height in ((360, 800), (720, 1600), (1200, 2670)):
+            with self.subTest(size=(width, height)):
+                sample = cv2.resize(image, (width, height), interpolation=cv2.INTER_LINEAR)
+                obs = self.detector.detect(sample, recognize_roster=False)
+                self.assertEqual((obs.state, obs.stage), ('PREP', (40, 55)))
+        no_header = image.copy()
+        no_header[8:72, 240:380] = 0
+        self.assertIsNone(self.detector.detect(no_header, recognize_roster=False).stage)
+
+    def test_stage_header_ignores_animated_icon_next_to_number(self):
+        image = read_image(FIXTURES / 'prep_chapter40_animation.png')
+        self.assertEqual(self.detector._stage(image), (40, 55))
+
+    def test_chapter_40_map_recognizes_high_reward_panel_only_with_controls(self):
+        image = self.image('map_chapter40')
+        for width, height in ((360, 800), (720, 1600), (1200, 2670)):
+            with self.subTest(size=(width, height)):
+                sample = cv2.resize(image, (width, height), interpolation=cv2.INTER_LINEAR)
+                obs = self.detector.detect(sample, recognize_roster=False)
+                self.assertEqual(obs.state, 'MAP')
+                self.assertAlmostEqual(obs.targets['map_start'][1], .904, delta=.02)
+        no_reward = image.copy()
+        no_reward[60:135, 240:480] = 0
+        self.assertNotEqual(self.detector.detect(no_reward, recognize_roster=False).state, 'MAP')
+        no_start = image.copy()
+        no_start[1398:1494] = 0
+        self.assertNotIn('map_start', self.detector.detect(no_start, recognize_roster=False).targets)
+        no_close = image.copy()
+        no_close[1500:1595, 300:420] = 0
+        self.assertNotEqual(self.detector.detect(no_close, recognize_roster=False).state, 'MAP')
+
+    def test_stage_header_tracks_safe_area_offsets(self):
+        original = cv2.resize(self.image('prep_chapter40'), (360, 800), interpolation=cv2.INTER_AREA)
+        for shift in (0, 8, 16, 24, 32, 42, 55, 65, 80):
+            with self.subTest(shift=shift):
+                image = original.copy()
+                image[:150] = 0
+                image[3+shift:36+shift, 100:220] = original[3:36, 100:220]
+                obs = self.detector.detect(image, recognize_roster=False)
+                self.assertEqual((obs.state, obs.stage), ('PREP', (40, 55)))
+
+    def test_map_reward_anchor_tracks_safe_area_offsets(self):
+        original = cv2.resize(self.image('map_chapter40'), (360, 800), interpolation=cv2.INTER_AREA)
+        for shift in (0, 8, 16, 24, 32, 40, 55, 65):
+            with self.subTest(shift=shift):
+                image = original.copy()
+                image[:200, 110:250] = 0
+                image[25+shift:115+shift, 110:250] = original[25:115, 110:250]
+                obs = self.detector.detect(image, recognize_roster=False)
+                self.assertEqual(obs.state, 'MAP')
+                self.assertIn('map_start', obs.targets)
+
     def test_native_map_travel_has_no_start_action_without_button(self):
         obs = self.detector.detect(self.image('native_map'))
         self.assertEqual(obs.state, 'TRANSITION')

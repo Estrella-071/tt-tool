@@ -13,6 +13,36 @@ from .ruins_geometry import RuinsGeometry
 from .device_profiles import DeviceProfileStore
 
 
+class SettlementProbe:
+    """Check whether a long-lived transition disagrees with the device."""
+    WAIT_SECONDS = 5.0
+    RETRY_SECONDS = 5.0
+    MAX_GAP = 1.0
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.since = None
+        self.last_milestone = None
+        self.next_probe = 0.0
+
+    def observe(self, state, now):
+        if state == 'MILESTONE':
+            if self.since is None:
+                self.since = now
+            self.last_milestone = now
+        elif state != 'UNKNOWN':
+            self.reset()
+        elif self.last_milestone is not None and now-self.last_milestone > self.MAX_GAP:
+            self.reset()
+        return (self.since is not None and now-self.since >= self.WAIT_SECONDS
+                and now >= self.next_probe)
+
+    def checked(self, now):
+        self.next_probe = now + self.RETRY_SECONDS
+
+
 class RuinsRunner(PhoneRunner):
     def _detector_for(self, settings, reset_calibration=False):
         """Build the selected layout without touching auto profiles in manual mode."""
@@ -41,6 +71,7 @@ class RuinsRunner(PhoneRunner):
     def _run(self):
         controller = self.controller = RuinsController(self.settings, self.rng)
         diagnostics = BossDiagnostics()
+        settlement_probe = SettlementProbe()
         try:
             crop = self.settings['crop']
             detector, profiles, saved_offset = self._detector_for(self.settings)
@@ -67,9 +98,11 @@ class RuinsRunner(PhoneRunner):
                     name, arg = self.commands.get()
                     now = time.perf_counter()
                     if name == 'pause':
+                        settlement_probe.reset()
                         self._pause(arg, now)
                         controller.clear_observation()
                     elif name == 'end':
+                        settlement_probe.reset()
                         self._pause(arg, now)
                         self.session_started.clear(); self.paused_at = None
                         controller.clear_observation()
@@ -78,9 +111,11 @@ class RuinsRunner(PhoneRunner):
                         if not self.session_started.is_set():
                             controller.reset(); self.session_started.set()
                         controller.clear_observation()
+                        settlement_probe.reset()
                         self.paused_at = None; self.active.set()
                         self.status = '自動探險中'
                     elif name == 'reconfigure':
+                        settlement_probe.reset()
                         reset_calibration = arg.pop('_reset_calibration', False)
                         detector, profiles, saved_offset, rebuilt = self._apply_reconfigure(
                             controller, detector, profiles, arg, reset_calibration)
@@ -122,6 +157,7 @@ class RuinsRunner(PhoneRunner):
                     last_ui_sequence = -1
                     times.clear()
                     controller.clear_observation()
+                    settlement_probe.reset()
                     started = time.perf_counter()
                     retry_at = started + min(2 ** min(attempts, 4), 10)
                     continue
@@ -170,6 +206,40 @@ class RuinsRunner(PhoneRunner):
                         self.foreground_recovered.clear()
                         controller.clear_observation()
                     if self.active.is_set() and self.foreground_ready(now):
+                        if settlement_probe.observe(obs.state, now):
+                            # A decoder can keep delivering old frames even
+                            # while frame rate and apparent frame age look fine.
+                            # Compare with a fresh device screenshot before
+                            # rebuilding the stream; never tap from this probe.
+                            try:
+                                fresh = self.adb.capture(timeout=2)
+                                fresh_raw, _ = crop_frame(fresh.image, self.settings['crop'])
+                                fresh_obs = detector.detect(fresh_raw)
+                            except (OSError, ValueError, cv2.error, SystemError):
+                                fresh_obs = None
+                            now = time.perf_counter()
+                            settlement_probe.checked(now)
+                            if not self.active.is_set() or self.stop.is_set() or not self.commands.empty():
+                                continue
+                            if fresh_obs is not None and fresh_obs.state == 'CLAIM':
+                                self.capture.close()
+                                self.capture.thread.join(timeout=4)
+                                if self.stop.is_set():
+                                    break
+                                if self.capture.thread.is_alive():
+                                    self._pause('舊影像串流無法停止，請重新連線')
+                                    self.emit({'error': self.status, 'fatal': True})
+                                    break
+                                self.capture = self._create_capture()
+                                self.capture.start()
+                                sequence = 0
+                                last_frame = obs = None
+                                last_ui_sequence = -1
+                                times.clear()
+                                controller.clear_observation()
+                                settlement_probe.reset()
+                                started = time.perf_counter()
+                                continue
                         action = controller.observe(obs, now)
                         input_result = 'observe_only' if action and self.observe_only else None
                         if action and not self.observe_only:

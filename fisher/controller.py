@@ -177,6 +177,9 @@ class Controller:
         now = frame_time if now is None else now
         if not self.cfg["continuous_fishing"] and now-self.started >= self.cfg["max_session_minutes"]*60:
             return Decision(reason="达到本次运行时长上限", pause=True, pause_code="duration_limit")
+        if (obs.scores.get("hit_flash") and self.state == "TIMING" and self.phase.locked
+                and now-self.phase.last_press < .6):
+            self.phase.hit_flash_at = now
         if obs.state == "UNKNOWN":
             self.contact.motion.clear("unknown")
             self.contact.candidate, self.contact.target_count = None, 0

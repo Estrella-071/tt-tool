@@ -10,7 +10,7 @@ from adb_app import PHONE_DEFAULTS
 from fisher.adb import Frame
 from fisher.config import DEFAULTS, ROOT
 from fisher.controller import Controller, Decision
-from fisher.phone_runtime import ObservationHold, PhoneRecovery, PhoneRunner
+from fisher.phone_runtime import ObservationHold, PhoneRecovery, PhoneRunner, validate_shape_marker
 from fisher.phone_vision import PhoneDetector
 from fisher.vision import Observation
 
@@ -68,10 +68,49 @@ class PhoneRecoveryTests(unittest.TestCase):
         self.assertEqual((retry.action, retry.ack_retry), ('CAST', True))
         c.commit(retry.action, 17.1, ack_retry=retry.ack_retry)
         self.assertEqual((c.cast_count, c.result_count), (8, 6))
-        for t in (17.2, 17.4, 18., 19., 21.9):
+        for t in (17.2, 17.4, 18.):
             decision = self.step(idle, t)
             self.assertFalse(decision.pause)
             self.assertIsNone(decision.action)
+        decision = self.step(idle, 19.)
+        self.assertEqual((decision.action, decision.ack_retry), ('CAST', True))
+        c.commit('CAST', 19., ack_retry=True)
+        self.assertEqual(c.cast_count, 8)
+
+    def test_flash_outline_must_agree_with_recent_motion(self):
+        phase = self.controller.phase
+        phase.track = (79., 263.)
+        phase.clock.observe(10., (140.-79.)/184.)
+        expected = phase._pixel(phase.clock.position_at(10.1))
+        good = Observation('TIMING', marker=expected, scores={'marker_shape': True})
+        wrong = Observation('TIMING', marker=expected+30, scores={'marker_shape': True})
+        self.assertIsNotNone(validate_shape_marker(good, phase, 10.1).marker)
+        self.assertIsNone(validate_shape_marker(wrong, phase, 10.1).marker)
+        self.assertIsNone(validate_shape_marker(good, phase, 10.5).marker)
+
+    def test_ignored_cast_retries_after_stable_idle_and_stops_on_wait(self):
+        c = self.controller
+        c.state = c.candidate = 'IDLE'; c.candidate_count = 2
+        c.commit('CAST', 10.)
+        idle = Observation('IDLE', 1.)
+        for t in (10.5, 11., 11.4):
+            self.assertIsNone(self.step(idle, t).action)
+        retry = self.step(idle, 11.5)
+        self.assertEqual((retry.action, retry.ack_retry), ('CAST', True))
+        c.commit('CAST', 11.5, ack_retry=True)
+        for t in (11.6, 11.7, 13.2, 14.):
+            self.assertIsNone(self.step(Observation('WAIT', 1.), t).action)
+        self.assertIsNone(c.pending_ack)
+        self.assertEqual(c.cast_count, 1)
+
+    def test_ignored_cast_never_retries_on_unknown_or_unstable_screen(self):
+        c = self.controller
+        c.state = c.candidate = 'IDLE'; c.candidate_count = 2
+        c.commit('CAST', 10.)
+        for t, obs in ((11., Observation('IDLE', 1.)), (11.6, Observation()),
+                       (11.8, Observation('IDLE', 1.)), (12., Observation()),
+                       (12.2, Observation('WAIT', 1.))):
+            self.assertIsNone(self.step(obs, t).action)
 
     def test_uncertain_retry_does_not_increment_cast_count(self):
         with patch('fisher.phone_runtime.Adb'):

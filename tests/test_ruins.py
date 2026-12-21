@@ -13,6 +13,77 @@ FIXTURES = Path(__file__).parent / 'assets' / 'ruins'
 
 
 class RuinsTests(unittest.TestCase):
+    def test_stalled_transition_refreshes_stale_stream_and_claims_fresh_result(self):
+        from fisher.ruins_runtime import RuinsRunner, SettlementProbe
+        from fisher.adb import Frame
+        from adb_app import PHONE_DEFAULTS
+
+        class Capture:
+            def __init__(self, image):
+                self.width, self.height = 360, 800
+                self.image = image
+                self.sequence = 0
+                self.available = threading.Event()
+                self.thread = Mock()
+                self.thread.is_alive.return_value = False
+                self.latest = None
+                self.closed = False
+            def start(self): pass
+            def snapshot(self):
+                self.sequence += 1
+                now = time.perf_counter()
+                self.latest = Frame(self.image, now, now, .01, self.sequence)
+                return self.latest, None
+            def peek(self): return self.latest, None
+            def fps(self, now): return 60.
+            def close(self): self.closed = True
+
+        milestone = self.image('milestone')
+        claim = self.image('claim_new_record')
+        self.assertEqual(RuinsDetector(adaptive=False).detect(milestone).state, 'MILESTONE')
+        self.assertEqual(RuinsDetector(adaptive=False).detect(claim).state, 'CLAIM')
+        old_capture, new_capture = Capture(milestone), Capture(claim)
+        with patch('fisher.phone_runtime.Adb'), patch.object(SettlementProbe, 'WAIT_SECONDS', .1):
+            runner = RuinsRunner('adb', 'test', dict(PHONE_DEFAULTS, layout_mode='manual', humanize=False),
+                                 (800, 360), 'com.game')
+            runner.capture = old_capture
+            runner._create_capture = Mock(return_value=new_capture)
+            runner.foreground_ready = lambda now: True
+            runner.adb.capture.side_effect = lambda timeout: Frame(claim, time.perf_counter(),
+                                                                   time.perf_counter(), .01)
+            runner.active.set(); runner.session_started.set(); runner.observe_only = False
+            thread = threading.Thread(target=runner._run, daemon=True)
+            thread.start()
+            try:
+                deadline = time.monotonic()+5
+                while not runner.adb.tap.called and time.monotonic() < deadline:
+                    time.sleep(.02)
+                self.assertTrue(old_capture.closed)
+                self.assertIs(runner.capture, new_capture)
+                self.assertTrue(runner.active.is_set())
+                self.assertTrue(runner.adb.tap.called, (runner.status, runner.controller.candidate,
+                                                        runner.controller.candidate_count,
+                                                        runner.controller.claim_latched))
+                self.assertTrue(runner.controller.claim_latched)
+                x, y = runner.adb.tap.call_args.args[:2]
+                self.assertAlmostEqual(x, 180, delta=2)
+                self.assertAlmostEqual(y, 752, delta=2)
+            finally:
+                runner.stop.set(); runner.capture.available.set(); thread.join(3)
+            self.assertFalse(thread.is_alive())
+
+    def test_settlement_probe_does_not_act_on_a_normal_transition(self):
+        from fisher.ruins_runtime import SettlementProbe
+        probe = SettlementProbe()
+        self.assertFalse(probe.observe('MILESTONE', 0.))
+        self.assertFalse(probe.observe('ADVANCE', 1.))
+        self.assertFalse(probe.observe('UNKNOWN', 8.))
+        self.assertFalse(probe.observe('MILESTONE', 10.))
+        self.assertTrue(probe.observe('MILESTONE', 15.1))
+        probe.checked(15.1)
+        self.assertFalse(probe.observe('MILESTONE', 19.))
+        self.assertTrue(probe.observe('MILESTONE', 20.2))
+
     def test_transient_opencv_failure_keeps_session_and_recovers_on_new_frame(self):
         from fisher.ruins_runtime import RuinsRunner
         from fisher.adb import Frame

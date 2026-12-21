@@ -4,7 +4,7 @@
 
 tt tool 是 Windows 上的 Android 手機活動助手，支援《塔塔冒險隊》（Clash of Critters）的釣魚、遺跡探險與主線推關。透過 USB 連線預覽手機畫面，辨識在電腦上執行。選擇活動並按下開始後才會操作手機。
 
-**[下載 Windows x64 安裝程式](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.3/tt-tool-1.1.3-windows-x64-setup.exe)** · [v1.1.3 版本資訊與檔案校驗](https://github.com/Estrella-071/tt-tool/releases/tag/v1.1.3)
+**[下載 Windows x64 安裝程式](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.4/tt-tool-1.1.4-windows-x64-setup.exe)** · [v1.1.4 版本資訊與檔案校驗](https://github.com/Estrella-071/tt-tool/releases/tag/v1.1.4)
 
 ![繁體中文主線推關面板，包含章節攻略完整度、工作階段統計與 i 按鈕](docs/images/tt-tool/zh_TW-main.png)
 
@@ -32,7 +32,7 @@ tt tool 是 Windows 上的 Android 手機活動助手，支援《塔塔冒險隊
 
 ## 主線自動推關
 
-1.1.3 的 Windows 安裝版已包含 **主線推關**。將遊戲切到主線地圖或佈陣畫面，在工具選擇 **主線推關**，再按 **開始推關**。從原始碼執行時可用 `python qt_fishing.py --formations`。
+1.1.4 的 Windows 安裝版已包含 **主線推關**。將遊戲切到主線地圖或佈陣畫面，在工具選擇 **主線推關**，再按 **開始推關**。從原始碼執行時可用 `python qt_fishing.py --formations`。
 
 第 35 章提供另一套攻略，35-60 另有第三套。確認目前攻略戰敗後，工具會依序嘗試不同陣型；所有可用攻略都失敗時則等待手動調整。點 **i** 可並排查看各套陣型，紅色叉號表示該套已確認戰敗。等待手動調整時，點選宮格或數字可讓工具排成該套；排好後由你調整並在遊戲中開戰。
 
@@ -56,7 +56,7 @@ tt tool 是 Windows 上的 Android 手機活動助手，支援《塔塔冒險隊
 
 從視窗底部選擇 **工具維護 → 檢查更新**。安裝版從 v1.0.5 起可在程式內下載並校驗新版本，經你確認後更新原安裝位置。
 
-若使用重新編號前的早期版本，顯示舊版號 v1.1.0、v1.2.0 或 v1.3.0，且沒有主線推關頁簽，請先關閉工具，再執行目前的 1.1.3 安裝程式一次。設定會保留；目前這次 1.1.3 已含主線推關，不需要這項移轉。
+若使用重新編號前的早期版本，顯示舊版號 v1.1.0、v1.2.0 或 v1.3.0，且沒有主線推關頁簽，請先關閉工具，再執行目前的 1.1.4 安裝程式一次。設定會保留；目前這次 1.1.4 已含主線推關，不需要這項移轉。
 
 **工具維護** 也可開啟程式與資料資料夾，或啟動解除安裝。解除安裝前會顯示安裝位置。更新會保留資料，解除安裝也預設保留。勾選 **一併清除 tt tool 的本機資料** 才會移除。安裝程式未簽署，Windows 可能顯示「未知的發行者」。 [Windows 安裝指南](docs/INSTALLER.zh-TW.md)
 

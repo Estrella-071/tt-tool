@@ -53,7 +53,8 @@ class RodRewardTests(unittest.TestCase):
         self.assertEqual(rods.observe(image, 'UNKNOWN', 8), (None, None))
         image[576:612] = 0
         rods.observe(image, 'UNKNOWN', 9)
-        self.assertEqual(rods.observe(image, 'UNKNOWN', 10)[0], 'ROD_EXIT')
+        self.assertEqual(rods.observe(image, 'UNKNOWN', 10), (None, None))
+        self.assertEqual(rods.observe(image, 'UNKNOWN', 11)[0], 'ROD_EXIT')
         self.assertIsNone(rods.observe(image, 'IDLE', 12))
 
     def test_final_batch_confirmation_uses_detected_button_only_after_claim(self):
@@ -75,6 +76,23 @@ class RodRewardTests(unittest.TestCase):
         deadline = rods.deadline
         rods.dispatched(action, 66)
         self.assertEqual(rods.deadline, deadline)
+
+    def test_four_card_summary_requires_all_four_frames(self):
+        image = np.zeros((800, 360, 3), np.uint8)
+        for top in (226, 403):
+            for left in (62, 196):
+                color = (0, 210, 255) if left == 62 else (255, 255, 255)
+                cv2.rectangle(image, (left+3, top+3), (left+100, top+146), color, 6)
+        cv2.rectangle(image, (18, 709), (342, 751), (42, 200, 120), -1)
+        rods = RodRewards()
+        rods.dispatched('ROD_OPEN', 0)
+        rods.dispatched('ROD_CLAIM', 1)
+        rods.observe(image, 'RESULT', 4)
+        action, point = rods.observe(image, 'RESULT', 4.2)
+        self.assertEqual(action, 'ROD_NEXT')
+        np.testing.assert_allclose(point, (.5, .9125), atol=.005)
+        image[400:560, 190:310] = 0
+        self.assertEqual(rods.observe(image, 'RESULT', 5), (None, None))
 
     def test_multiple_reward_layouts_require_prior_claim(self):
         for name in ('card_reward', 'card_reward_three', 'chest_split'):

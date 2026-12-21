@@ -294,6 +294,15 @@ class AdbTests(unittest.TestCase):
         self.assertFalse(gate.observe(Observation('UNKNOWN'),.6))
         self.assertEqual(gate.confirmed,0)
 
+    def test_hit_flash_preserves_motion_history_without_permitting_blind_input(self):
+        gate = MotionGate()
+        for i, x in enumerate((130, 132, 134)):
+            gate.observe(Observation('TIMING', marker=x), i * .02)
+        self.assertFalse(gate.observe(Observation('UNKNOWN', scores={'hit_flash': True}), .06))
+        self.assertFalse(gate.observe(Observation('TIMING'), .08))
+        self.assertTrue(gate.observe(Observation('TIMING', marker=140), .10))
+        self.assertEqual(gate.direction, 1)
+
     def test_tall_phone_keeps_template_scale(self):
         detector=PhoneDetector(ROOT/'assets/templates')
         original=make_frame('IDLE')

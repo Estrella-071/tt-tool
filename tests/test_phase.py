@@ -156,6 +156,63 @@ class PhaseTests(unittest.TestCase):
         self.assertNotIn('action',m.step(overlap,.12,.12))
         self.assertNotIn('action',m.step(overlap,.14,.14));self.assertTrue(m.locked)
 
+    def test_new_target_under_marker_rearms_after_three_stable_frames(self):
+        m = PhaseModel(DEFAULTS, DeliveryLatency(40), SpeedCalibration())
+        m.step(observation(110, (100, 120)), 0, 0)
+        m.commit(0)
+        for t, marker in ((.10, 139), (.116, 140)):
+            self.assertNotIn('action', m.step(observation(marker, (135, 160), clear=False), t, t))
+        decision = m.step(observation(141, (135, 160), clear=False), .132, .132)
+        self.assertEqual(decision.get('action'), 'HIT')
+        self.assertEqual(decision['planned_turns'], 0)
+        self.assertEqual(decision['send_at'], .132)
+
+    def test_confirmed_new_target_can_be_hit_near_exit_on_current_pass(self):
+        m = PhaseModel(DEFAULTS, DeliveryLatency(40), SpeedCalibration())
+        m.track = (79., 263.)
+        m.target = (130., 150.)
+        m.clock.observe(0, (142.5 - 79) / 184)
+        m.confirmed_new_round = True
+        decision = m.plan(0)
+        self.assertEqual(decision['action'], 'HIT')
+        self.assertEqual(decision['planned_turns'], 0)
+        self.assertEqual(decision['send_at'], 0)
+        self.assertGreater(decision['predicted_x'], 145)
+        self.assertLess(decision['predicted_x'], 150)
+        self.assertGreater(decision['valid_until'], decision['send_at'])
+
+    def test_hit_flash_confirms_overlapping_replacement_target(self):
+        model = PhaseModel(DEFAULTS, DeliveryLatency(40), SpeedCalibration())
+        model.step(observation(140, (107, 178)), 0, 0)
+        model.commit(0)
+        model.hit_flash_at = .08
+        first = observation(140, (125, 180), clear=False)
+        second = observation(142, (125, 180), clear=False)
+        self.assertNotIn('action', model.step(first, .11, .11))
+        decision = model.step(second, .13, .13)
+        self.assertEqual(decision.get('action'), 'HIT')
+        self.assertEqual(decision['planned_turns'], 0)
+        self.assertEqual(model.round_id, 2)
+
+    def test_initial_target_near_exit_uses_current_pass(self):
+        model = PhaseModel(DEFAULTS, DeliveryLatency(40), SpeedCalibration())
+        model.track = (79., 263.)
+        model.target = (130., 150.)
+        model.clock.observe(0, (142.5 - 79) / 184)
+        decision = model.plan(0)
+        self.assertEqual(decision['click_mode'], 'inside')
+        self.assertEqual(decision['send_at'], 0)
+
+    def test_old_target_fragments_never_confirm_a_new_round(self):
+        m = PhaseModel(DEFAULTS, DeliveryLatency(40), SpeedCalibration())
+        m.step(observation(110, (100, 150)), 0, 0)
+        m.commit(0)
+        for i in range(5):
+            decision = m.step(observation(125, (130, 150), clear=False), .08 + i*.016, .08 + i*.016)
+            self.assertNotIn('action', decision)
+        self.assertTrue(m.locked)
+        self.assertEqual(m.round_id, 1)
+
     def test_briefly_hidden_candidate_does_not_retry_old_target(self):
         m=PhaseModel(DEFAULTS,DeliveryLatency(40),SpeedCalibration())
         m.step(observation(110,(100,120)),0,0);m.commit(0)

@@ -4,6 +4,13 @@ English · [繁體中文](CHANGELOG.zh-TW.md) · [日本語](CHANGELOG.ja.md) ·
 
 User-facing changes to the Windows releases. The v1.0.2, v1.0.3, and v1.0.4 releases were previously called v1.1.0, v1.2.0, and v1.3.0. Archived installers still display their original numbers.
 
+## [v1.1.4](https://github.com/Estrella-071/tt-tool/releases/tag/v1.1.4)
+
+- Improve fishing marker recognition through hit effects and respond sooner to nearby targets; retry casts ignored during temporary game animations.
+- Clarify USB, Wi-Fi and emulator selection with device names, refresh controls, and faster connection failure feedback.
+- Recover Ruins Adventure when its video stream becomes stale at settlement, and recognize additional card rewards.
+- Adapt main-stage map and stage number recognition to emulator layouts and different screen offsets.
+
 ## [v1.1.3](https://github.com/Estrella-071/tt-tool/releases/tag/v1.1.3)
 
 - Add a second Chapter 35 formation source and a third option for 35-60; automatically try the next distinct guide after a confirmed defeat.

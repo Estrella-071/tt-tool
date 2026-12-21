@@ -55,6 +55,20 @@ class DiagnosticTests(unittest.TestCase):
                 self.assertIs(obs.geometry_clear,clear)
                 json.dumps(asdict(obs),allow_nan=False)
 
+    def test_marker_outline_recovers_low_saturation_flash_without_guessing_blank_flash(self):
+        detector = Detector(ROOT/'assets/templates')
+        for name, expected in (('timing_flash_marker.png', 157.5),
+                               ('timing_hit_effect.png', None)):
+            with self.subTest(name=name):
+                frame = real_bar_frame(name)
+                hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+                marker = detector.timing_details(hsv, detector.marker_edges)[0]
+                if expected is None:
+                    self.assertIsNone(marker)
+                else:
+                    self.assertAlmostEqual(marker, expected, delta=2)
+                    self.assertIsNone(detector.timing_details(hsv)[0])
+
     def test_real_detector_to_controller_to_recorder_exports_before_any_hit(self):
         detector = Detector(ROOT/"assets/templates")
         controller = Controller(DEFAULTS)

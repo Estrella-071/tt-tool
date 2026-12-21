@@ -91,7 +91,7 @@ class Adb:
         except subprocess.TimeoutExpired as exc:
             p.kill()
             p.communicate()
-            raise AdbError("ADB 回應逾時；請檢查 USB 連線與手機授權") from exc
+            raise AdbError("ADB 回應逾時；請檢查 USB 或 Wi-Fi 連線與手機授權") from exc
         finally:
             with self._lock:
                 self._processes.discard(p)
@@ -135,9 +135,9 @@ class Adb:
                 continue
         return self.devices() if attempted else devices
 
-    def capture(self):
+    def capture(self, timeout=3):
         start = time.perf_counter()
-        data = self.call(["exec-out", "screencap", "-p"], timeout=3)
+        data = self.call(["exec-out", "screencap", "-p"], timeout=timeout)
         end = time.perf_counter()
         if len(data) > 32 * 1024 * 1024 or not data.startswith(b"\x89PNG\r\n\x1a\n"):
             raise AdbError("手機未傳回有效 PNG 截圖")
@@ -397,10 +397,14 @@ class MotionGate:
         self.direction = 0
         self.confirmed = 0
         self.last_move = None
+        self.flash_until = None
 
     def observe(self, obs, at):
+        if obs.scores.get("hit_flash") and self.last_move is not None and at-self.last_move <= .25:
+            self.flash_until = at + .25
         if obs.state != "TIMING" or obs.marker is None:
-            self.reset()
+            if self.flash_until is None or at > self.flash_until:
+                self.reset()
             return False
         if self.last is not None:
             pt, px = self.last

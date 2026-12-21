@@ -30,7 +30,7 @@ def lobby_reward_target(image):
 
 
 def card_reward_target(image):
-    """Recognize two or three reward cards and their wide collect button."""
+    """Recognize two, three or four reward cards and their wide collect button."""
     if image is None or image.shape != (800, 360, 3) or image.dtype != np.uint8:
         return None
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
@@ -43,10 +43,21 @@ def card_reward_target(image):
         ((46, 140, 205, 300), (45, 205), 105),
         ((14, 106, 129, 221, 244, 336), (14, 129, 244), 100),
     )
-    if not any(all(white[303:450, x:x+9].mean() >= .45 for x in sides)
-               and all(white[443:453, x:x+width].mean() >= .35 for x in bottoms)
-               for sides, bottoms, width in layouts):
-        return None
+    single_row = any(
+        all(white[303:450, x:x+9].mean() >= .45 for x in sides)
+        and all(white[443:453, x:x+width].mean() >= .35 for x in bottoms)
+        for sides, bottoms, width in layouts
+    )
+    if not single_row:
+        # The two-by-two summary can mix white and gold rarity frames.
+        gold = cv2.inRange(hsv, (12, 80, 180), (38, 255, 255))
+        border = white | (gold > 0)
+        for top in (226, 403):
+            for left in (62, 196):
+                card = border[top:top+150, left:left+104]
+                if (card[8:-8, :9].mean() < .38 or card[8:-8, -9:].mean() < .38
+                        or card[-10:, 8:-8].mean() < .32):
+                    return None
     region = hsv[700:765, :]
     green = cv2.inRange(region, (35, 100, 120), (90, 255, 255))
     green = cv2.morphologyEx(green, cv2.MORPH_CLOSE, np.ones((3, 7), np.uint8))

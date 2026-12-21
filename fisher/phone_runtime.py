@@ -2,6 +2,7 @@
 """Phone runner: independent bounded capture, cancellable input, latest-only UI."""
 from collections import deque
 from copy import deepcopy
+from dataclasses import replace
 import queue
 import json
 import hashlib
@@ -44,6 +45,19 @@ def preview_frame(enabled, full, frame, display, obs, prediction, box=None, alig
     return annotate(display, obs, prediction)
 
 
+def validate_shape_marker(obs, phase, frame_time):
+    """Reject a flash contour that disagrees with recent observed motion."""
+    if not obs.scores.get('marker_shape') or obs.marker is None:
+        return obs
+    if phase.track is not None and phase.clock.anchor_time is not None:
+        elapsed = frame_time-phase.clock.anchor_time
+        if 0 <= elapsed <= .35:
+            expected = phase._pixel(phase.clock.position_at(frame_time))
+            if abs(obs.marker-expected) <= 12:
+                return obs
+    return replace(obs, marker=None, marker_left=None, marker_right=None)
+
+
 class ErrorRecoveryGate:
     """Confirm an on-screen dialog repeatedly and back off between retries."""
     def __init__(self):
@@ -74,6 +88,7 @@ class ErrorRecoveryGate:
 class PhoneRecovery:
     """Keep a phone session armed through recoverable observation timeouts."""
     ACK_STABLE_SECONDS = .45
+    CAST_RETRY_SECONDS = 1.5
     # Below the stream failure threshold; supports slow but fresh devices.
     ACK_MAX_GAP = 2.9
 
@@ -98,6 +113,17 @@ class PhoneRecovery:
         if (decision.action == 'CAST' and not controller.cfg['continuous_fishing']
                 and controller.cast_attempt_count >= controller.cfg['max_casts']):
             return Decision(reason='達到下鉤次數上限', pause=True, pause_code='cast_limit')
+        # A cast can be ignored while another player's item animation plays.
+        # Retry only after the idle screen is repeatedly confirmed and the
+        # previous input has had time to take effect.
+        cast_stalled = (self.ack and self.ack[0] == 'IDLE' and self.frames >= 3
+                        and self.since is not None and now-self.since >= self.ACK_STABLE_SECONDS
+                        and now-self.ack[1] >= self.CAST_RETRY_SECONDS)
+        if cast_stalled and (not decision.pause or decision.pause_code == 'action_ack_timeout'):
+            if (not controller.cfg['continuous_fishing'] and
+                    controller.cast_attempt_count >= controller.cfg['max_casts']):
+                return Decision(reason='達到下鉤次數上限', pause=True, pause_code='cast_limit')
+            return Decision(action='CAST', reason='下鉤未生效，畫面已確認，重新下鉤', ack_retry=True)
         if not decision.pause:
             return decision
         if decision.pause_code == 'action_ack_timeout':
@@ -648,6 +674,7 @@ class PhoneRunner:
                             controller.phase = type(controller.phase)(cfg, controller.latency, controller.speed)
                         raw, box = crop_frame(frame.image, self.settings["crop"])
                         obs, display = detector.detect(raw)
+                        obs = validate_shape_marker(obs, controller.phase, frame.captured_at)
                         if (type(self).__name__ == 'PhoneRunner' and self.session_started.is_set()
                                 and obs.state == 'IDLE' and now-self.rod_last_scan >= .08):
                             self.rod_last_scan = now
@@ -690,7 +717,17 @@ class PhoneRunner:
                         self.capture_times.append(frame.received_at)
                         if obs.state != 'ERROR':
                             error_gate.reset()
-                        moving = self.gate.observe(obs, frame.captured_at)
+                        # A flash can obscure the overall screen while the
+                        # marker outline is still measurable. Keep the clock
+                        # and direction current, but never act on UNKNOWN.
+                        if (obs.state == 'UNKNOWN' and obs.marker is not None
+                                and obs.scores.get('hit_flash') and obs.scores.get('marker_shape')):
+                            phase = controller.phase
+                            phase.clock.observe(frame.captured_at, phase._fraction(obs.marker))
+                            self.gate.observe(replace(obs, state='TIMING'), frame.captured_at)
+                            moving = False
+                        else:
+                            moving = self.gate.observe(obs, frame.captured_at)
                         self.pending = None
                         if self.active.is_set() and not self.foreground_ready(now):
                             observation_hold.begin(now)

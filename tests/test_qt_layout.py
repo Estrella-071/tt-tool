@@ -162,6 +162,21 @@ class QtLayoutTests(unittest.TestCase):
             self.assertEqual(self.w.preferred_device, 'fixture')
             self.w.runner = None
 
+    def test_startup_capture_limits_timeout_retries(self):
+        self.w.selected_device = 'phone'
+        self.w.devices = [Device('phone', 'device')]
+        self.w.update_device_items()
+        with (patch('qt_fishing.Adb') as adb,
+              patch('qt_fishing.shutil.which', return_value='ffmpeg'),
+              patch('qt_fishing.time.sleep') as sleep,
+              patch.object(self.w, 'background', side_effect=lambda work, done: done(work()))):
+            adb.return_value.capture.side_effect = OSError('ADB 回應逾時')
+            with self.assertRaises(OSError):
+                self.w.connect_device()
+            self.assertEqual(adb.return_value.capture.call_count, 2)
+            adb.return_value.capture.assert_called_with(timeout=2)
+            sleep.assert_called_once_with(.3)
+
     def test_remembers_selected_device_during_discovery_loss_without_switching_to_another(self):
         self.w.preferred_device = self.w.selected_device = 'phone'
         with patch('qt_fishing.shutil.which', return_value='adb.exe'), patch('qt_fishing.Adb.devices') as devices, \
@@ -841,16 +856,53 @@ class QtLayoutTests(unittest.TestCase):
         with patch.object(self.w,'refresh') as refresh:
             self.w.scan_if_needed();refresh.assert_called_once_with()
             refresh.reset_mock();self.w.auto_connect=False;self.w.scan_if_needed();refresh.assert_not_called()
-    def test_scan_action_restores_selected_phone(self):
-        self.w.devices = [type('Device', (), {'serial': 'phone', 'state': 'device'})()]
+    def test_device_selector_distinguishes_transports_and_refresh(self):
+        self.w.devices = [Device('7a0a36cc', 'device', 'model:24129PN74G'),
+                          Device('192.168.31.170:46671', 'device', 'model:24129PN74G'),
+                          Device('emulator-5554', 'offline')]
+        self.w.selected_device = '192.168.31.170:46671'
+        self.w.update_device_items()
+        usb = self.w.device.findData('7a0a36cc')
+        wifi = self.w.device.findData('192.168.31.170:46671')
+        emulator = self.w.device.findData('emulator-5554')
+        self.assertIn('USB', self.w.device.itemText(usb))
+        self.assertIn('Wi-Fi', self.w.device.itemText(wifi))
+        self.assertIn('模擬器', self.w.device.itemText(emulator))
+        self.assertFalse(self.w.device.itemIcon(usb).isNull())
+        self.assertFalse(self.w.device.itemIcon(wifi).isNull())
+        self.w.set_connected(True)
+        self.assertIn('Wi-Fi', self.w.title_transport.text())
+        self.assertFalse(self.w.refresh_btn.isEnabled())
+        self.w.set_connected(False)
+        self.assertEqual(self.w.title_transport.text(), 'ADB')
+        self.assertTrue(self.w.refresh_btn.isEnabled())
+
+    def test_refresh_reads_market_name_and_emulator_identity(self):
+        devices = [Device('phone', 'device', 'model:24129PN74G'),
+                   Device('127.0.0.1:5555', 'device', 'model:generic')]
+        def properties(args, **kwargs):
+            if args[1] == 'phone':
+                return b'[ro.product.marketname]: [Xiaomi 15]\r\n'
+            return b'[ro.hardware]: [ldplayer]\n'
+        with (patch('qt_fishing.shutil.which', return_value='adb.exe'),
+              patch('qt_fishing.Adb.devices', return_value=devices),
+              patch('qt_fishing.Adb.call', side_effect=properties),
+              patch.object(self.w, 'background', side_effect=lambda work, done: done(work()))):
+            self.w.auto_connect = False
+            self.real_refresh(self.w)
+        self.assertIn('Xiaomi 15', self.w.device.itemText(self.w.device.findData('phone')))
+        self.assertIn('雷電模擬器', self.w.device.itemText(self.w.device.findData('127.0.0.1:5555')))
+
+    def test_device_names_prefer_market_name_and_keep_serial(self):
+        self.w.devices = [Device('phone', 'device', 'model:24129PN74G')]
+        self.w.device_names['phone'] = 'Xiaomi 15'
         self.w.selected_device = 'phone'
         self.w.update_device_items()
-        scan = self.w.device.findData(self.w.SCAN_ACTION)
-        self.w.device.setCurrentIndex(scan)
-        with patch.object(self.w, 'refresh') as refresh:
-            self.w.select_device_item(scan)
-        refresh.assert_called_once()
-        self.assertEqual(self.w.device.currentData(), 'phone')
+        text = self.w.device.itemText(self.w.device.findData('phone'))
+        self.assertIn('Xiaomi 15', text)
+        self.assertIn('phone', text)
+        self.assertEqual(self.w.device.count(), 2)
+
     def test_close_fades_before_ending_the_session(self):
         runner = Mock()
         self.w.runner = runner

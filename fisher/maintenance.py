@@ -81,6 +81,7 @@ class Maintenance(QtCore.QObject):
         check.setEnabled(self.reply is None and self.download is None)
         menu.addAction(tr("開啟檔案位置"), self.open_app_folder)
         menu.addAction(tr("開啟設定資料夾"), self.open_data_folder)
+        menu.addAction(tr("前往 GitHub"), self.open_project_page)
         menu.addAction(tr("查看授權"), self.show_license)
         if uninstall_program(self.install_root) is not None:
             menu.addSeparator()
@@ -311,6 +312,9 @@ class Maintenance(QtCore.QObject):
 
     def open_data_folder(self):
         self.open_folder(DATA_ROOT)
+
+    def open_project_page(self):
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl(PROJECT_URL))
 
     def open_folder(self, path):
         if not QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(path))):

@@ -27,6 +27,8 @@ def write_image(path, image):
 def normalize(image):
     if image is None or image.ndim != 3 or min(image.shape[:2]) < 100:
         raise ValueError("截图尺寸无效")
+    if image.shape[:2] == (H, W):
+        return image[:, :, :3]
     return cv2.resize(image[:, :, :3], (W, H), interpolation=cv2.INTER_AREA)
 
 @dataclass
@@ -58,6 +60,9 @@ class Detector:
             if template.shape[:2] != (y2-y1, x2-x1):
                 raise ValueError(f"识别模板尺寸错误：{name}")
             self.templates[name] = (template, box, pad)
+        marker_path = Path(asset_dir) / "fishing_marker.png"
+        marker_template = read_image(marker_path, cv2.IMREAD_GRAYSCALE) if marker_path.exists() else None
+        self.marker_edges = cv2.Canny(marker_template, 40, 100) if marker_template is not None else None
         self.threshold = threshold
 
     @staticmethod
@@ -88,7 +93,7 @@ class Detector:
         return Detector.timing_details(hsv)[:4]
 
     @staticmethod
-    def timing_details(hsv):
+    def timing_details(hsv, marker_edges=None, marker_info=None):
         x0, y0, x1, y1 = 77, 376, 266, 426
         roi = hsv[y0:y1, x0:x1]
         red = (((roi[:, :, 0] < 13) | (roi[:, :, 0] > 172)) &
@@ -101,6 +106,38 @@ class Detector:
             crosses_track = y+y0 < 411 and y+y0+h > 394
             if 2 <= w <= 22 and 10 <= h <= 40 and area >= 25 and h >= w*.55 and crosses_track:
                 markers.append((int(area), float(centers[i][0] + x0), float(x+x0-1), float(x+x0+w)))
+        if not markers:
+            # The hit flash washes out the red marker. Only relax saturation
+            # while the track itself is visibly washed out.
+            flash = roi[9:44]
+            washed_out = np.mean((flash[:, :, 1] < 65) & (flash[:, :, 2] > 220)) > .10
+            if washed_out:
+                faded_red = (((roi[:, :, 0] < 13) | (roi[:, :, 0] > 172)) &
+                             (roi[:, :, 1] > 35) & (roi[:, :, 2] > 95)).astype(np.uint8)
+                count, _, faded_stats, faded_centers = cv2.connectedComponentsWithStats(faded_red)
+                for i in range(1, count):
+                    x, y, w, h, area = map(int, faded_stats[i])
+                    if (2 <= w <= 22 and 10 <= h <= 40 and area >= 25 and h >= w*.55
+                            and y+y0 < 411 and y+y0+h > 394):
+                        markers.append((area, float(faded_centers[i][0]+x0),
+                                        float(x+x0-1), float(x+x0+w)))
+        if not markers and marker_edges is not None:
+            flash = roi[9:44]
+            washed_out = np.mean((flash[:, :, 1] < 65) & (flash[:, :, 2] > 220)) > .10
+            if washed_out:
+                gray = cv2.cvtColor(cv2.cvtColor(roi, cv2.COLOR_HSV2BGR), cv2.COLOR_BGR2GRAY)
+                edges = cv2.Canny(gray, 40, 100)
+                matches = cv2.matchTemplate(edges, marker_edges, cv2.TM_CCOEFF_NORMED)
+                # The icon's vertical position is fixed; constrain the search
+                # to the track to avoid selecting unrelated flash contours.
+                search = matches[2:8]
+                if search.size:
+                    _, confidence, _, (x, y) = cv2.minMaxLoc(search)
+                    if confidence >= .32:
+                        center = float(x0 + x + marker_edges.shape[1] / 2)
+                        markers.append((1, center, center-6, center+6))
+                        if marker_info is not None:
+                            marker_info['marker_shape'] = True
         best = max(markers) if markers else None
         marker = best[1] if best else None
         bounds = best[2:] if best else (None, None)
@@ -133,7 +170,9 @@ class Detector:
     def detect(self, image):
         img = normalize(image)
         hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-        scores = {}
+        flash_roi = hsv[385:420, 77:266]
+        flash_fraction = float(np.mean((flash_roi[:, :, 1] < 65) & (flash_roi[:, :, 2] > 220)))
+        scores = {"hit_flash": flash_fraction > .25}
         def score(name):
             if name not in scores:
                 scores[name] = self.match(img, name)
@@ -181,7 +220,7 @@ class Detector:
                 # 鱼漂经过右端会挡住原模板，使用未被遮挡的左端复核。
                 cap_score = max(cap_score, score("cap_left"))
             if cap_score >= self.threshold:
-                marker, target, y, clear, ml, mr = self.timing_details(hsv)
+                marker, target, y, clear, ml, mr = self.timing_details(hsv, self.marker_edges, scores)
                 tl,tr=self.track_bounds(hsv)
                 return Observation("TIMING", cap_score, marker, target, y, clear, scores,
                                    marker_left=ml, marker_right=mr,track_left=tl,track_right=tr), img

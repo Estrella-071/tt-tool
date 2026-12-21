@@ -4,7 +4,7 @@
 
 tt tool is a Windows companion for fishing, Ruins Adventure and main stages in Clash of Critters on Android. It previews the phone over USB and recognizes activity screens locally. Phone input begins after you select an activity and start a session.
 
-**[Download the Windows x64 installer](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.3/tt-tool-1.1.3-windows-x64-setup.exe)** · [v1.1.3 release notes and checksums](https://github.com/Estrella-071/tt-tool/releases/tag/v1.1.3)
+**[Download the Windows x64 installer](https://github.com/Estrella-071/tt-tool/releases/download/v1.1.4/tt-tool-1.1.4-windows-x64-setup.exe)** · [v1.1.4 release notes and checksums](https://github.com/Estrella-071/tt-tool/releases/tag/v1.1.4)
 
 ![Main stages in English, with chapter coverage, session counters and the i button](docs/images/tt-tool/en-main.png)
 
@@ -32,7 +32,7 @@ Fishing settings include **Auto-claim better rods**, which is off by default. Wh
 
 ## Main stage automation
 
-Version 1.1.3 includes **Main stages** in the Windows installer. Open the game’s main stage map or formation screen, select **Main stages**, then choose **Start stages**. From source, run `python qt_fishing.py --formations`.
+Version 1.1.4 includes **Main stages** in the Windows installer. Open the game’s main stage map or formation screen, select **Main stages**, then choose **Start stages**. From source, run `python qt_fishing.py --formations`.
 
 Chapter 35 includes an alternative guide, with a third formation for 35-60. After a confirmed defeat, the tool tries the next distinct formation; once the available guides have failed, it waits for manual adjustment. Select **i** to compare boards side by side; a red cross marks a confirmed loss. During manual adjustment, select a board or its number to have the tool arrange it, then adjust and start the battle in the game.
 
@@ -56,7 +56,7 @@ Temporary recognition uncertainty keeps the session active and waits for confirm
 
 From the bottom of the window, choose **Maintenance → Check for updates**. From v1.0.5 onward, installed copies can download and verify a new release, then update in place after you confirm.
 
-For an early build that uses the former numbering v1.1.0, v1.2.0 or v1.3.0 and has no Main stages tab, close tt tool and install the current 1.1.3 package once. Settings are preserved. The current 1.1.3 release already includes Main stages and needs no such migration.
+For an early build that uses the former numbering v1.1.0, v1.2.0 or v1.3.0 and has no Main stages tab, close tt tool and install the current 1.1.4 package once. Settings are preserved. The current 1.1.4 release already includes Main stages and needs no such migration.
 
 Open the app and data folders or start the uninstaller from **Maintenance**. The uninstall confirmation shows the installation folder. Updates preserve your data, and uninstall keeps it by default. Select **Also delete local tt tool data** to remove it. Windows may display **Unknown publisher** because the installer is unsigned. [Windows installer guide](docs/INSTALLER.md)
 

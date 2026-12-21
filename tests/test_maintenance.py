@@ -50,8 +50,18 @@ class MaintenanceTests(unittest.TestCase):
             window.set_language(locale, persist=False)
             menu = window.maintenance.menu(window.maintenance_button)
             self.assertEqual([action.text() for action in menu.actions()],
-                             [window.tr(text) for text in ("檢查更新", "開啟檔案位置", "開啟設定資料夾", "查看授權")])
+                             [window.tr(text) for text in ("檢查更新", "開啟檔案位置", "開啟設定資料夾", "前往 GitHub", "查看授權")])
             menu.deleteLater()
+
+    def test_github_menu_opens_project_page(self):
+        window = FishingWindow()
+        self.addCleanup(window.deleteLater)
+        menu = window.maintenance.menu(window.maintenance_button)
+        self.addCleanup(menu.deleteLater)
+        action = next(action for action in menu.actions() if action.text() == window.tr("前往 GitHub"))
+        with patch('fisher.maintenance.QtGui.QDesktopServices.openUrl', return_value=True) as open_url:
+            action.trigger()
+        self.assertEqual(open_url.call_args.args[0].toString(), 'https://github.com/Estrella-071/tt-tool')
 
     def test_packaged_license_opens_read_only_on_request(self):
         window = FishingWindow()

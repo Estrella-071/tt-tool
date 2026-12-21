@@ -4,6 +4,7 @@ import html
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -130,6 +131,43 @@ class WindowButton(AnimatedButton):
         elif self.expanded:p.drawRoundedRect(QtCore.QRectF(14,17,9,9),1,1);p.drawLine(QtCore.QPointF(18,14),QtCore.QPointF(26,14));p.drawLine(QtCore.QPointF(26,14),QtCore.QPointF(26,22))
         else:p.drawRoundedRect(QtCore.QRectF(15,15,10,10),1,1)
 
+def device_transport(serial):
+    """Identify the ADB transport without changing the device identifier."""
+    if serial.startswith('emulator-') or serial.startswith('127.0.0.1:'):
+        return 'emulator'
+    if ':' in serial or (serial.startswith('adb-') and serial.endswith('._adb-tls-connect._tcp')):
+        return 'wifi'
+    return 'usb'
+
+
+def transport_icon(transport):
+    """Draw small, theme-matched connection icons for the device selector."""
+    pixmap = QtGui.QPixmap(20, 20)
+    pixmap.fill(QtCore.Qt.GlobalColor.transparent)
+    painter = QtGui.QPainter(pixmap)
+    painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+    painter.setPen(QtGui.QPen(QtGui.QColor('#625178'), 1.7,
+                             QtCore.Qt.PenStyle.SolidLine, QtCore.Qt.PenCapStyle.RoundCap,
+                             QtCore.Qt.PenJoinStyle.RoundJoin))
+    if transport == 'wifi':
+        for rect, start, span in ((QtCore.QRectF(2, 4, 16, 13), 38, 104),
+                                  (QtCore.QRectF(5, 8, 10, 8), 38, 104)):
+            painter.drawArc(rect, start * 16, span * 16)
+        painter.setBrush(QtGui.QColor('#625178'))
+        painter.drawEllipse(QtCore.QPointF(10, 15), 1.1, 1.1)
+    elif transport == 'emulator':
+        painter.drawRoundedRect(QtCore.QRectF(3, 4, 14, 10), 1.5, 1.5)
+        painter.drawLine(QtCore.QPointF(7, 17), QtCore.QPointF(13, 17))
+        painter.drawLine(QtCore.QPointF(10, 14), QtCore.QPointF(10, 17))
+    else:
+        painter.drawRoundedRect(QtCore.QRectF(6, 7, 8, 7), 1, 1)
+        painter.drawLine(QtCore.QPointF(8, 4), QtCore.QPointF(8, 7))
+        painter.drawLine(QtCore.QPointF(12, 4), QtCore.QPointF(12, 7))
+        painter.drawLine(QtCore.QPointF(10, 14), QtCore.QPointF(10, 18))
+    painter.end()
+    return QtGui.QIcon(pixmap)
+
+
 class DisclosureComboBox(QtWidgets.QComboBox):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -252,6 +290,7 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.ui_preferences = {}
         self.selected_device = None
         self.preferred_device = None
+        self.device_names = {}
         self.connection_epoch = 0
         self.connecting = False
         self.closing = False
@@ -314,16 +353,16 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.build_title_bar(page)
         hero=QtWidgets.QFrame();hero.setObjectName('hero');hl=self.hero_layout=QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.LeftToRight,hero);hl.setContentsMargins(24,18,24,18);hl.setSpacing(14)
         status_block=QtWidgets.QWidget();status_layout=QtWidgets.QVBoxLayout(status_block);status_layout.setContentsMargins(0,0,0,0);status_layout.setSpacing(4)
-        self.headline=self.label('連接你的手機','heroTitle');self.status_effect=QtWidgets.QGraphicsOpacityEffect(self.headline);self.headline.setGraphicsEffect(self.status_effect);self.status_effect.setOpacity(1);self.status_animation=QtCore.QPropertyAnimation(self.status_effect,b'opacity',self);self.status_animation.setDuration(650);self.status_animation.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic);self.status_slide=QtCore.QPropertyAnimation(self.headline,b'pos',self);self.status_slide.setDuration(650);self.status_slide.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic);self.detail=self.label('開啟 USB 偵錯並允許這台電腦','heroDetail');status_layout.addWidget(self.headline);status_layout.addWidget(self.detail)
+        self.headline=self.label('連接你的手機','heroTitle');self.status_effect=QtWidgets.QGraphicsOpacityEffect(self.headline);self.headline.setGraphicsEffect(self.status_effect);self.status_effect.setOpacity(1);self.status_animation=QtCore.QPropertyAnimation(self.status_effect,b'opacity',self);self.status_animation.setDuration(650);self.status_animation.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic);self.status_slide=QtCore.QPropertyAnimation(self.headline,b'pos',self);self.status_slide.setDuration(650);self.status_slide.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic);self.detail=self.label('選擇 USB 或已配對的 Wi-Fi 裝置','heroDetail');status_layout.addWidget(self.headline);status_layout.addWidget(self.detail)
         self.usb_help = self.button('USB 連線教學', self.show_usb_help, 'usbHelp')
-        self.connection_tools = self.button('連線工具', self.show_connection_tools, 'usbHelp')
-        for action in (self.usb_help, self.connection_tools):
-            status_layout.addWidget(action, alignment=QtCore.Qt.AlignmentFlag.AlignLeft)
-        self.connection_tools.hide()
+        status_layout.addWidget(self.usb_help, alignment=QtCore.Qt.AlignmentFlag.AlignLeft)
         hl.addWidget(status_block,1)
         device_block=QtWidgets.QWidget();device_line=QtWidgets.QHBoxLayout(device_block);device_line.setContentsMargins(0,0,0,0);device_line.setSpacing(10);self.device=DisclosureComboBox();self.device.setMinimumWidth(150);device_line.addWidget(self.device,1)
         self.device.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.device.activated.connect(self.select_device_item)
+        self.refresh_btn = self.button('重新整理', self.refresh)
+        self.refresh_btn.setToolTip(self.tr('重新偵測裝置'))
+        device_line.addWidget(self.refresh_btn)
         self.connect_btn=self.button('連線手機',self.connect_device,'primary');device_line.addWidget(self.connect_btn);self.disconnect_btn=self.button('中斷連線',self.disconnect);device_line.addWidget(self.disconnect_btn);hl.addWidget(device_block,2);page.addWidget(hero)
         self.body_scroll=QtWidgets.QScrollArea();self.body_scroll.setWidgetResizable(True);self.body_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff);self.body_host=QtWidgets.QWidget();self.body=QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.LeftToRight,self.body_host);self.body.setContentsMargins(0,0,0,0);self.body.setSpacing(18);self.body_scroll.setWidget(self.body_host);page.addWidget(self.body_scroll,1);body=self.body
         left=self.left=self.card();left.setObjectName('previewCard');left.setMinimumWidth(250);left.setMaximumWidth(360);ll=QtWidgets.QVBoxLayout(left);ll.setContentsMargins(20,20,20,20);ll.setSpacing(12)
@@ -433,7 +472,7 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.title_brand = self.label('tt tool', 'brand')
         self.title_version = self.label(f'v{self.maintenance.version}', 'appVersion')
         self.title_subtitle = self.label('手機活動助手', 'muted')
-        self.title_transport = self.label('ADB  ·  USB', 'muted')
+        self.title_transport = self.label('ADB', 'muted')
         for label in (self.title_brand, self.title_version, self.title_subtitle, self.title_transport):
             label.setWordWrap(False)
             label.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed, QtWidgets.QSizePolicy.Policy.Fixed)
@@ -471,6 +510,10 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.popup_footer_menu(menu, self.language_button)
     def show_maintenance_menu(self):
         menu = self.maintenance.menu(self.maintenance_button)
+        menu.addSeparator()
+        action = menu.addAction(self.tr('連線工具'))
+        action.setEnabled(not self.busy)
+        action.triggered.connect(self.show_connection_tools)
         self.popup_footer_menu(menu, self.maintenance_button)
     def popup_footer_menu(self, menu, button):
         menu.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -502,6 +545,9 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.language_button.setText(dict(LANGUAGE_OPTIONS)[self.language]);self.language_button.setToolTip(self.tr('語言'))
         self.maintenance_button.setToolTip(f"{self.tr('工具維護')} · v{self.maintenance.version}")
         self.device.setAccessibleName(self.tr('手機裝置'))
+        self.refresh_btn.setToolTip(self.tr('重新偵測裝置'))
+        if self.runner and self.selected_device:
+            self.title_transport.setText('ADB  ·  ' + {'usb': 'USB', 'wifi': 'Wi-Fi', 'emulator': self.tr('模擬器')}[device_transport(self.selected_device)])
         self.update_device_items()
         self.advanced_toggle.setToolTip(self.tr('調整畫面、操作位置與活動設定'))
         self.preview_label.setToolTip(self.tr('點擊放大即時預覽'));self.preview_label.setAccessibleName(self.tr('放大手機預覽'))
@@ -654,8 +700,11 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.connect_btn.setVisible(not yes);self.disconnect_btn.setVisible(yes)
         self.disconnect_btn.setEnabled(yes)
         self.usb_help.setVisible(not yes)
-        self.connection_tools.hide()
         self.device.setEnabled(not yes)
+        self.refresh_btn.setEnabled(not yes and not self.busy and not self.connecting)
+        transport = device_transport(self.selected_device) if yes and self.selected_device else None
+        self.title_transport.setText('ADB  ·  ' + {'usb': 'USB', 'wifi': 'Wi-Fi', 'emulator': self.tr('模擬器')}[transport] if transport else 'ADB')
+        self.fit_title_bar()
         self.update_action_buttons()
         self.update_connect_button()
     def update_action_buttons(self):
@@ -678,7 +727,7 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.start_btn.setVisible(not use_footer)
         self.pause_btn.setVisible(not use_footer)
     def update_space_shortcut(self,old,new):
-        command_buttons = (self.usb_help, self.connection_tools, self.maintenance_button,
+        command_buttons = (self.usb_help, self.maintenance_button,
                            self.language_button, self.formation_info)
         widget=new
         while widget is not None and widget is not self:
@@ -852,6 +901,7 @@ class FishingWindow(QtWidgets.QMainWindow):
         epoch = self.connection_epoch
         self.connect_btn.setEnabled(False)
         self.device.setEnabled(False)
+        self.refresh_btn.setEnabled(False)
 
         def work():
             try:
@@ -875,11 +925,34 @@ class FishingWindow(QtWidgets.QMainWindow):
         def work():
             adb=Adb(self.adb_path)
             try:
-                devices=adb.devices()
-                return adb.discover_emulator_tcp(devices, preferred)
+                devices = adb.discover_emulator_tcp(adb.devices(), preferred)
+                names = {}
+                for device in devices:
+                    if device.state != 'device' or device.serial in self.device_names:
+                        continue
+                    try:
+                        raw = adb.call(['-s', device.serial, 'shell', 'getprop'], timeout=2, selected=False)
+                        if isinstance(raw, bytes):
+                            properties = dict(re.findall(r'^\[([^]]+)\]: \[([^]]*)\]$',
+                                                         raw.decode('utf-8', 'replace').replace('\r\n', '\n'), re.MULTILINE))
+                            name = (properties.get('ro.product.marketname') or
+                                    properties.get('ro.product.vendor.marketname') or
+                                    properties.get('ro.config.marketing_name') or '')
+                            if device_transport(device.serial) == 'emulator':
+                                evidence = ' '.join(properties.get(key, '') for key in
+                                                    ('ro.product.brand', 'ro.product.manufacturer',
+                                                     'ro.hardware', 'ro.build.display.id')).lower()
+                                if 'ldplayer' in evidence or 'leidian' in evidence:
+                                    name = '雷電模擬器'
+                            if name:
+                                names[device.serial] = name
+                    except (OSError, ValueError):
+                        pass
+                return devices, names
             finally:adb.close()
-        def done(devices):
-            self.connection_tools.hide()
+        def done(result):
+            devices, names = result
+            self.device_names.update(names)
             self.usb_help.show()
             self.devices = devices
             authorized = [d.serial for d in devices if d.state == 'device']
@@ -908,7 +981,7 @@ class FishingWindow(QtWidgets.QMainWindow):
             elif any(device.state == 'unauthorized' for device in devices):
                 detail = '解鎖手機，並在提示中允許這台電腦進行 USB 偵錯。'
             else:
-                detail = '請確認 USB 資料線、USB 偵錯與授權。'
+                detail = '請確認 USB 連線或無線偵錯，並重新整理裝置。'
             self.set_text(self.detail, detail)
         self.background(work,done)
     def update_device_items(self):
@@ -918,14 +991,16 @@ class FishingWindow(QtWidgets.QMainWindow):
         states = {'device': '可連線', 'unauthorized': '待手機授權', 'offline': '離線'}
         for device in self.devices:
             status = self.tr(states.get(device.state, device.state))
-            model = next((item[6:].replace('_', ' ') for item in getattr(device, 'detail', '').split()
-                          if item.startswith('model:')), '')
-            label = f'{model}  ·  {device.serial}' if model else device.serial
-            self.device.addItem(f'{label}  ·  {status}', device.serial)
+            model = self.device_names.get(device.serial) or next(
+                (item[6:].replace('_', ' ') for item in getattr(device, 'detail', '').split()
+                 if item.startswith('model:')), '')
+            if not model and device_transport(device.serial) == 'emulator':
+                model = self.tr('模擬器')
+            transport = device_transport(device.serial)
+            transport_label = {'usb': 'USB', 'wifi': 'Wi-Fi', 'emulator': self.tr('模擬器')}[transport]
+            label = f'{model}  ·  {transport_label}  ·  {device.serial}' if model else f'{transport_label}  ·  {device.serial}'
+            self.device.addItem(transport_icon(transport), f'{label}  ·  {status}', device.serial)
             self.device.setItemData(self.device.count()-1, f'{label}  ·  {status}', QtCore.Qt.ToolTipRole)
-        self.device.insertSeparator(self.device.count())
-        self.device.addItem(self.tr('重新偵測'), self.SCAN_ACTION)
-        self.device.addItem(self.tr('連線工具…'), self.TOOLS_ACTION)
         self.device.setCurrentIndex(max(0, self.device.findData(self.selected_device)))
         self.update_connect_button()
 
@@ -945,7 +1020,7 @@ class FishingWindow(QtWidgets.QMainWindow):
                 self.set_text(self.detail, '請選擇已授權的裝置並連線。')
             elif value:
                 self.set_text(self.headline, '請選擇已授權的手機。')
-                self.set_text(self.detail, '請確認 USB 資料線、USB 偵錯與授權。')
+                self.set_text(self.detail, '請確認 USB 連線或無線偵錯，並重新整理裝置。')
             return
         self.device.setCurrentIndex(max(0, self.device.findData(self.selected_device)))
         if value == self.SCAN_ACTION:
@@ -983,13 +1058,13 @@ class FishingWindow(QtWidgets.QMainWindow):
         def work():
             adb=Adb(self.adb_path,serial)
             try:
-                for attempt in range(3):
+                for attempt in range(2):
                     try:
-                        return adb.capture()
+                        return adb.capture(timeout=2)
                     except OSError as exc:
-                        if attempt == 2 or not FormationsRunner._transient_connection_error(exc):
+                        if attempt == 1 or not FormationsRunner._transient_connection_error(exc):
                             raise
-                        time.sleep(.4 * (attempt + 1))
+                        time.sleep(.3)
             finally:
                 adb.close()
         def done(frame):
@@ -1207,10 +1282,9 @@ class FishingWindow(QtWidgets.QMainWindow):
         self.set_text(self.headline, '連線未完成')
         self.set_text(self.detail, error)
         self.usb_help.hide()
-        self.connection_tools.show()
 
     def show_connection_tools(self):
-        if self.runner or self.busy:
+        if self.busy:
             return
         dialog, content = self.maintenance.panel('連線工具', width=min(660, self.screen().availableGeometry().width()-40))
         content.addWidget(self.label('選擇已下載的執行檔，或從官方網站取得工具。'))
@@ -1318,6 +1392,7 @@ class FishingWindow(QtWidgets.QMainWindow):
             if epoch != self.connection_epoch or self.closing:
                 continue
             self.busy = False
+            self.refresh_btn.setEnabled(self.runner is None and not self.connecting)
             self.device.setEnabled(self.runner is None)
             self.connect_btn.setEnabled(self.runner is None)
             if error is not None:

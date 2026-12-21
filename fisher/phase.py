@@ -91,7 +91,9 @@ class PhaseModel:
         self.segment = 0
         self.next_target_candidate = None
         self.next_target_at = None
+        self.next_target_overlap_count = 0
         self.confirmed_new_round = False
+        self.hit_flash_at = None
 
     def _fraction(self, x):
         return (x-self.track[0])/(self.track[1]-self.track[0])
@@ -109,7 +111,9 @@ class PhaseModel:
         self.locked = True
         self.next_target_candidate = None
         self.next_target_at = None
+        self.next_target_overlap_count = 0
         self.confirmed_new_round = False
+        self.hit_flash_at = None
         if self.target is None or self.track is None or self.clock.anchor_time is None:
             return
         effect = now+self.latency.seconds
@@ -139,18 +143,50 @@ class PhaseModel:
                     (obs.marker_right+2 < visible[0] or obs.marker_left-2 > visible[1])))
                 dl,dr=visible[0]-old_target[0],visible[1]-old_target[1]
                 significant=max(abs(dl),abs(dr))>3 or (abs(dl)>=2 and abs(dr)>=2)
-                if unobstructed and significant:
-                    candidate=self.next_target_candidate
-                    stable=(candidate is not None and self.next_target_at is not None and
-                            0 < frame_time-self.next_target_at <= .65 and
-                            max(abs(a-b) for a,b in zip(candidate,visible)) <= 1)
+                # When the new bar appears beneath the marker, its exposed
+                # portion can still prove it is a different target. Require
+                # three stable frames and substantial visible area to avoid
+                # treating a flash or an old-bar fragment as a new round.
+                exposed = bool(obs.marker_left is not None and obs.marker_right is not None and
+                               max(obs.marker_left-visible[0], visible[1]-obs.marker_right) >= 8)
+                distinct = visible[1] < old_target[0]-3 or visible[0] > old_target[1]+3
+                overlapping_candidate = not unobstructed and significant and distinct and exposed
+                # A confirmed hit flash means the old bar is gone. The next bar
+                # may overlap it, so position alone cannot identify the round.
+                after_hit_flash = (self.hit_flash_at is not None and
+                                   now-self.hit_flash_at <= .8 and
+                                   not obs.scores.get("hit_flash") and obs.marker is not None)
+                if (significant and (unobstructed or overlapping_candidate)) or after_hit_flash:
+                    candidate = self.next_target_candidate
+                    close_bounds = (candidate is not None and
+                                    max(abs(a-b) for a,b in zip(candidate,visible)) <= 1)
+                    # As the flash fades, a covered edge can gradually emerge.
+                    # Keep the fixed edge and require the visible segment to grow.
+                    growing_after_flash = (after_hit_flash and candidate is not None and
+                                           abs(candidate[0]-visible[0]) <= 2 and
+                                           0 <= visible[1]-candidate[1] <= 8)
+                    stable = (self.next_target_at is not None and
+                              0 < frame_time-self.next_target_at <= .65 and
+                              (close_bounds or growing_after_flash))
                     if stable:
-                        self.target=visible;self.target_clear=True;self.locked=False
+                        self.next_target_overlap_count += 1
+                    else:
+                        self.next_target_candidate = visible
+                        self.next_target_at = frame_time
+                        self.next_target_overlap_count = 1
+                    required = 2 if unobstructed or after_hit_flash else 3
+                    if self.next_target_overlap_count >= required:
+                        self.target=visible;self.target_clear=unobstructed;self.locked=False
                         self.rearm_phase=None;self.round_id+=1;self.confirmed_new_round=True
                         self.next_target_candidate=None;self.next_target_at=None
-                    else:self.next_target_candidate=visible;self.next_target_at=frame_time
-                elif unobstructed or (self.next_target_at is not None and frame_time-self.next_target_at>.25):
+                        self.next_target_overlap_count=0
+                        self.hit_flash_at=None
+                elif (unobstructed or
+                      (self.next_target_candidate is not None and
+                       (not significant or max(abs(a-b) for a,b in zip(self.next_target_candidate,visible)) > 1)) or
+                      (self.next_target_at is not None and frame_time-self.next_target_at>.25)):
                     self.next_target_candidate=None;self.next_target_at=None
+                    self.next_target_overlap_count=0
             elif old_target is None or obs.geometry_clear or not subset:
                 self.target = visible
                 self.target_clear = bool(obs.geometry_clear)
@@ -220,9 +256,17 @@ class PhaseModel:
         safe_left=left+width*.25;safe_right=right-width*.25
         effective_now = now+self.latency.seconds
         current = self.clock.position_at(effective_now)
-        if safe_left <= current <= safe_right:
+        # A confirmed new target may appear under the moving marker. A
+        # smaller, time-based edge margin lets us use the current pass while
+        # retaining at least 20 ms of motion tolerance at each edge.
+        if self.confirmed_new_round or self.round_id == 1:
+            edge_margin = min(width*.25, self.clock.rate*.020)
+            immediate_left, immediate_right = left+edge_margin, right-edge_margin
+        else:
+            immediate_left, immediate_right = safe_left, safe_right
+        if immediate_left <= current <= immediate_right:
             direction=self.clock.direction_at(effective_now)
-            remaining=(safe_right-current if direction>0 else current-safe_left)/self.clock.rate
+            remaining=(immediate_right-current if direction>0 else current-immediate_left)/self.clock.rate
             return self._decision(now, now, direction, 0, "inside", now+remaining)
         candidates=[]
         for point,expected_direction in ((safe_left,1),(safe_right,-1)):

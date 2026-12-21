@@ -22,6 +22,7 @@ class PhoneDetector(Detector):
         self._alignment_count = 0
         self._alignment_frame = 0
         self._last_state = 'UNKNOWN'
+        self._last_timing_frame = -1000
         self._error_active = False
 
     def set_alignment(self, offset):
@@ -106,6 +107,8 @@ class PhoneDetector(Detector):
                                      flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
         obs, display = self._detect_aligned(aligned)
         self._last_state = obs.state
+        if obs.state == 'TIMING':
+            self._last_timing_frame = self._alignment_frame
         if obs.state != 'UNKNOWN':
             # Hook/claim centers are measured in the aligned image; map them back.
             for xkey, ykey in (('hook_x', 'hook_y'), ('tap_x', 'tap_y')):
@@ -121,15 +124,18 @@ class PhoneDetector(Detector):
         # The reel prompt is actionable as soon as its yellow countdown appears.
         # Its localized title and vertical anchor vary; require all three shapes.
         hsv = cv2.cvtColor(scaled, cv2.COLOR_BGR2HSV)
-        purple = cv2.inRange(hsv, (120, 90, 90), (168, 255, 255))
         yellow = cv2.inRange(hsv, (18, 95, 150), (38, 255, 255))
         _, _, ys, _ = cv2.connectedComponentsWithStats(yellow)
-        _, _, ps, _ = cv2.connectedComponentsWithStats(purple)
-        for x, y, bw, bh, area in ys[1:]:
-            if not (40 <= bw <= 180 and 5 <= bh <= 18 and bw/bh >= 4
+        bars = [(x, y, bw, bh, area) for x, y, bw, bh, area in ys[1:]
+                if (40 <= bw <= 180 and 5 <= bh <= 18 and bw/bh >= 4
                     and len(hsv)*.42 < y < len(hsv)*.82 and 60 < x < 200
-                    and x+bw < 280 and area > bw*bh*.65):
-                continue
+                    and x+bw < 280 and area > bw*bh*.65)]
+        # Most frames have no reel countdown. Only build and analyse the
+        # purple component mask when a plausible yellow bar is present.
+        if bars:
+            purple = cv2.inRange(hsv, (120, 90, 90), (168, 255, 255))
+            _, _, ps, _ = cv2.connectedComponentsWithStats(purple)
+        for x, y, bw, bh, area in bars:
             panel = purple[max(0,y-30):y+bh+12, max(0,x-14):min(W,x+bw+45)]
             buttons = [(px,py,pw,ph) for px,py,pw,ph,pa in ps[1:]
                        if 55 <= pw <= 115 and 45 <= ph <= 115 and pa > 900
@@ -142,6 +148,17 @@ class PhoneDetector(Detector):
                     "progress_width": int(bw)}), scaled[extra:extra+H]
         bottom_obs, bottom_frame = super().detect(scaled[extra:extra+H])
         if bottom_obs.state in ("IDLE", "WAIT", "BITE", "TIMING"):
+            return bottom_obs, bottom_frame
+        if bottom_obs.state == "UNKNOWN" and bottom_obs.scores.get("hit_flash"):
+            if self._alignment_frame-self._last_timing_frame <= 12:
+                marker_info = {}
+                bottom_hsv = cv2.cvtColor(bottom_frame, cv2.COLOR_BGR2HSV)
+                marker, _, _, _, left, right = self.timing_details(
+                    bottom_hsv, self.marker_edges, marker_info)
+                if marker_info.get('marker_shape'):
+                    bottom_obs.marker = marker
+                    bottom_obs.marker_left, bottom_obs.marker_right = left, right
+                    bottom_obs.scores.update(marker_info)
             return bottom_obs, bottom_frame
         # Localized claim text differs across clients. Confirm a rectangular green
         # button, white glyphs, a dark modal backdrop and a centered gold title.
@@ -161,6 +178,11 @@ class PhoneDetector(Detector):
                                       scores={"tap_x": float((x+bw/2)/W),
                                               "tap_y": float((y+bh/2)/len(hsv))})
                     return obs, scaled[extra:extra+H]
+        # The normal detector already confirmed the record panel and weight
+        # icon at the bottom anchor. Searching the entire image for another
+        # weight icon cannot improve that result.
+        if bottom_obs.state == 'RESULT' and bottom_obs.variant == 'record':
+            return bottom_obs, bottom_frame
         candidates = []
         # Record modals move with safe-area/viewport layout. Locate their small
         # weight icon, then let the original multi-signal detector confirm it.
@@ -290,7 +312,8 @@ class RodRewards:
             self.candidate = action, y
             self.since = now
             return None, None
-        delay = .65 if action in ('ROD_EXIT', 'ROD_DISMISS') else .1
+        # The list briefly reappears between the batch summary and card reveal.
+        delay = {'ROD_EXIT': 2., 'ROD_DISMISS': .65}.get(action, .1)
         if now-self.since < delay:
             return None, None
         return action, (x/324, y/scaled_height)

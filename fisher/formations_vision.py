@@ -65,7 +65,7 @@ class FormationDetector:
         'loss': (.25, .12, .77, .38),
         'home_battle': (.00, .90, .22, .99),
         'map_close': (.42, .94, .59, .995),
-        'map_reward': (.33, .095, .67, .145),
+        'map_reward': (.33, .025, .67, .19),
         'auto_battle': (.27, .86, .76, .94),
         'battle_speed': (.86, .81, .99, .89),
         'begin_banner': (.31, .37, .70, .55),
@@ -204,10 +204,31 @@ class FormationDetector:
         return text
 
     def _stage(self, image, white_minimum=200):
+        # Locate the dark-blue stage header instead of assuming a fixed top
+        # inset. Phones and emulators can use different safe-area offsets.
+        scaled = cv2.resize(image, (360, 800), interpolation=cv2.INTER_AREA)
+        hsv = cv2.cvtColor(scaled, cv2.COLOR_BGR2HSV)
+        mask = cv2.inRange(hsv, (96, 30, 0), (134, 190, 130))
+        mask[135:, :] = 0
+        mask[:, :100] = 0
+        mask[:, 245:] = 0
+        _, _, stats, _ = cv2.connectedComponentsWithStats(mask)
+        candidates = []
+        for x, y, width, height, area in stats[1:]:
+            if 55 <= width <= 115 and 15 <= height <= 45 and area >= 500:
+                candidates.append((int(area), int(x), int(y)))
+        for _, x, y in sorted(candidates, reverse=True):
+            bounds = ((x-8)/360, (y+3)/800, (x+64)/360, (y+25)/800)
+            text = self._read_text(image, bounds, .3, min(white_minimum, 185))
+            match = re.fullmatch(r'(\d{1,2})-(\d{1,2})', text or '')
+            if match:
+                chapter, stage = map(int, match.groups())
+                if 1 <= chapter <= 99 and 1 <= stage <= 80:
+                    return chapter, stage
+        # Preserve the dimmed result-screen reader when the panel itself is
+        # too dark to localize confidently.
         text = self._read_text(image, (.31, .061, .525, .087), .3, white_minimum)
-        if not text:
-            return None
-        match = re.fullmatch(r'(\d{1,2})-(\d{1,2})', text)
+        match = re.fullmatch(r'(\d{1,2})-(\d{1,2})', text or '')
         if not match:
             return None
         chapter, stage = map(int, match.groups())
